@@ -17,6 +17,16 @@ class WhatsNewEntry {
 /// 最近几次更新的说明。只保留用户能感知的变化，不写内部实现。
 const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
+    version: '0.48.0',
+    title: '备份、回收站和统计',
+    bullets: <String>[
+      '导出备份可以设密码。不设密码的旧备份照样能恢复。',
+      '恢复前会自动留下快照，恢复坏了可以在「备份与恢复」里还原。',
+      '删掉的消息进回收站，清空对话和删掉整段聊天也可以还原。',
+      '聊天统计会按模型分开算。检查更新可以忽略某一个版本。',
+    ],
+  ),
+  WhatsNewEntry(
     version: '0.47.0',
     title: '对话更好看了',
     bullets: <String>[

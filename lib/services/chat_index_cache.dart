@@ -1,5 +1,31 @@
 import '../models/chat_message.dart';
 
+/// 按模型汇总的用量（v0.48.0）。模型名为空表示旧消息没记下模型。
+class ModelUsageStat {
+  final String model;
+  final int replies;
+  final int promptTokens;
+  final int completionTokens;
+  final int cachedTokens;
+  final bool hasUsage;
+  final bool approx;
+
+  const ModelUsageStat({
+    required this.model,
+    required this.replies,
+    required this.promptTokens,
+    required this.completionTokens,
+    required this.cachedTokens,
+    required this.hasUsage,
+    required this.approx,
+  });
+
+  String get label {
+    final name = model.trim();
+    return name.isEmpty ? '未记录模型' : name;
+  }
+}
+
 /// 一段会话的统计结果（v0.42.0）。
 class ChatAggregate {
   final int messageCount;
@@ -11,6 +37,9 @@ class ChatAggregate {
   final bool hasUsage;
   final bool approx;
 
+  /// 按模型拆开。没有助理回复、也没有用量时为空。
+  final List<ModelUsageStat> byModel;
+
   const ChatAggregate({
     required this.messageCount,
     required this.userCount,
@@ -20,6 +49,7 @@ class ChatAggregate {
     required this.cachedTokens,
     required this.hasUsage,
     required this.approx,
+    this.byModel = const [],
   });
 
   static const empty = ChatAggregate(
@@ -82,6 +112,7 @@ class ChatIndexCache {
     var cachedSum = 0;
     var hasUsage = false;
     var approx = false;
+    final buckets = <String, _ModelAcc>{};
     for (var i = 0; i < messages.length; i++) {
       final m = messages[i];
       lower[i] = m.content.toLowerCase();
@@ -92,13 +123,45 @@ class ChatIndexCache {
       }
       final p = m.promptTokens;
       final c = m.completionTokens;
-      if (p == null || c == null) continue;
+      final hasRow = p != null && c != null;
+      if (m.role == 'assistant' || hasRow) {
+        final key = (m.model ?? '').trim();
+        final acc = buckets.putIfAbsent(key, _ModelAcc.new);
+        if (m.role == 'assistant') acc.replies++;
+        if (hasRow) {
+          acc.hasUsage = true;
+          acc.prompt += p;
+          acc.completion += c;
+          acc.cached += (m.cachedPromptTokens ?? 0).clamp(0, p);
+          if (m.tokensEstimated) acc.approx = true;
+        }
+      }
+      if (!hasRow) continue;
       hasUsage = true;
       inSum += p;
       outSum += c;
       cachedSum += (m.cachedPromptTokens ?? 0).clamp(0, p);
       if (m.tokensEstimated) approx = true;
     }
+    final byModel = [
+      for (final entry in buckets.entries)
+        ModelUsageStat(
+          model: entry.key,
+          replies: entry.value.replies,
+          promptTokens: entry.value.prompt,
+          completionTokens: entry.value.completion,
+          cachedTokens: entry.value.cached,
+          hasUsage: entry.value.hasUsage,
+          approx: entry.value.approx,
+        ),
+    ]..sort((a, b) {
+        final byTokens = (b.promptTokens + b.completionTokens)
+            .compareTo(a.promptTokens + a.completionTokens);
+        if (byTokens != 0) return byTokens;
+        final byReplies = b.replies.compareTo(a.replies);
+        if (byReplies != 0) return byReplies;
+        return a.label.compareTo(b.label);
+      });
     _owner = messages;
     _length = messages.length;
     _lastTs = messages.isEmpty ? -1 : messages.last.timestamp;
@@ -113,6 +176,7 @@ class ChatIndexCache {
       cachedTokens: cachedSum,
       hasUsage: hasUsage,
       approx: approx,
+      byModel: byModel,
     );
   }
 
@@ -128,4 +192,13 @@ class ChatIndexCache {
 
   /// 测试用：重置（单例状态不能跨用例泄漏）。
   void resetForTest() => invalidate();
+}
+
+class _ModelAcc {
+  int replies = 0;
+  int prompt = 0;
+  int completion = 0;
+  int cached = 0;
+  bool hasUsage = false;
+  bool approx = false;
 }

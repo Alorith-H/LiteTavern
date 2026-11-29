@@ -1368,18 +1368,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: '检查更新',
         subtitle: '当前 v$kAppVersion · 有新版本时直接下载安装',
         trailing: _chevron(scheme),
-        onTap: () => checkUpdatesManually(context),
+        onTap: () async {
+          await checkUpdatesManually(context);
+          if (mounted) setState(() {});
+        },
       ),
       const Divider(height: 1),
       _switchRow(
         title: '启动时自动检查更新',
-        subtitle: '一天最多查一次，只有新版本才会提醒',
+        subtitle: '一天最多查一次。可以在更新弹窗里忽略某一个版本',
         value: _autoCheckUpdates,
         onChanged: (v) {
           setState(() => _autoCheckUpdates = v);
           AppSettings.autoCheckUpdates = v;
         },
       ),
+      if (AppSettings.skippedUpdateVersion.isNotEmpty) ...[
+        const Divider(height: 1),
+        _actionRow(
+          title: '已忽略版本 v${AppSettings.skippedUpdateVersion}',
+          subtitle: '自动检查不再提醒这个版本，手动检查仍会看到',
+          trailing: Text(
+            '取消忽略',
+            style: TextStyle(
+              color: scheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onTap: () {
+            AppSettings.skippedUpdateVersion = '';
+            setState(() {});
+          },
+        ),
+      ],
       const Divider(height: 1),
       _actionRow(
         title: '更新下载源',

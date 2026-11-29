@@ -1,7 +1,8 @@
-// 整库备份与恢复（v0.26.0）。
+// 整库备份与恢复（v0.26.0，v0.48.0 加了可选密码和恢复前快照）。
 //
 // 一个 .zip 带走：角色卡 + 头像、聊天记录、世界书、群聊、以及全部设置项
 // （模型配置、生成预设、人设、翻译 Key、书签、聊天索引……）。
+// 设了密码时，zip 外面再套一层 AES-GCM 信封，文件名仍是 .zip，用魔数区分。
 //
 // 设计成「收集 → 打包」「解包 → 校验 → 写回」两段纯逻辑，方便单测：
 // 不直接依赖 path_provider（文档目录由调用方传入）。
@@ -12,6 +13,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 
 import '../app_info.dart';
+import 'backup_crypto.dart';
 import 'storage.dart';
 
 /// 备份/恢复失败（消息可直接展示给用户）。
@@ -168,11 +170,18 @@ class BackupService {
   ];
 
   /// 收集文档目录下的数据文件并打包成 zip。
+  ///
+  /// [password] 非空时，zip 会再套一层密码信封（见 [BackupSeal]）。
+  /// 空密码保持旧格式，旧版本 App 仍能直接打开。
   static Future<Uint8List> createBackup({
     Directory? docs,
     Map<String, Object?>? prefs,
     String appVersion = kAppVersion,
     DateTime? now,
+    String? password,
+    int? kdfIterations,
+    Uint8List? salt,
+    Uint8List? nonce,
   }) async {
     final root = docs ?? Storage.docsDir;
     final archive = Archive();
@@ -211,13 +220,32 @@ class BackupService {
       );
     }
     final encoded = ZipEncoder().encode(archive) ?? const <int>[];
-    return Uint8List.fromList(encoded);
+    final zip = Uint8List.fromList(encoded);
+    final pass = password?.trim() ?? '';
+    if (pass.isEmpty) return zip;
+    try {
+      return await BackupSeal.seal(
+        zip,
+        password: pass,
+        iterations: kdfIterations ?? BackupSeal.defaultIterations,
+        salt: salt,
+        nonce: nonce,
+      );
+    } on BackupSealException catch (e) {
+      throw BackupException(e.message);
+    }
   }
 
-  /// 解析并校验备份包（不写盘）。
+  /// 解析并校验备份包（不写盘）。加密包会拒绝，并提示先输入密码。
   static BackupArchive parseBackup(Uint8List bytes) {
     if (bytes.isEmpty) {
       throw const BackupException('备份文件是空的');
+    }
+    if (BackupSeal.looksSealed(bytes)) {
+      if (!BackupSeal.isSupported(bytes)) {
+        throw const BackupException('这份备份的加密格式太新，当前版本打不开');
+      }
+      throw const BackupException('这份备份已加密，请输入密码');
     }
     final Archive archive;
     try {
@@ -308,6 +336,27 @@ class BackupService {
     );
   }
 
+  /// 打开备份。未加密的直接解析（忽略 [password]）；加密的必须给对密码。
+  ///
+  /// 旧的未加密 zip 走这里跟 [parseBackup] 一样，不会被新版本锁在门外。
+  static Future<BackupArchive> openBackup(
+    Uint8List bytes, {
+    String? password,
+  }) async {
+    if (!BackupSeal.looksSealed(bytes)) return parseBackup(bytes);
+    final pass = password?.trim() ?? '';
+    if (pass.isEmpty) {
+      throw const BackupException('这份备份已加密，请输入密码');
+    }
+    final Uint8List zip;
+    try {
+      zip = await BackupSeal.open(bytes, password: pass);
+    } on BackupSealException catch (e) {
+      throw BackupException(e.message);
+    }
+    return parseBackup(zip);
+  }
+
   /// 把备份写回文档目录与设置。返回写入的文件数。
   ///
   /// [options] 用来只恢复一部分（v0.38.0）：没勾选的数据目录会跳过，
@@ -380,10 +429,171 @@ class BackupService {
     return null;
   }
 
+  /// 恢复前快照放在文档目录的 `snapshots/`，不在四个数据目录里，
+  /// 所以不会被下一次备份再打包进去。
+  static const String snapshotDirName = 'snapshots';
+  static const int maxSnapshots = 8;
+
+  static Directory snapshotDirectory(Directory docs) => Directory(
+        '${docs.path}${Platform.pathSeparator}$snapshotDirName',
+      );
+
+  /// 把当前数据打成一份未加密快照，写在本机。失败则抛 [BackupException]，
+  /// 调用方应取消这次恢复，避免留下没法撤销的状态。
+  static Future<BackupSnapshotInfo> snapshotCurrent({
+    Directory? docs,
+    Map<String, Object?>? prefs,
+    String appVersion = kAppVersion,
+    DateTime? now,
+  }) async {
+    final root = docs ?? Storage.docsDir;
+    final at = now ?? DateTime.now();
+    try {
+      final bytes = await createBackup(
+        docs: root,
+        prefs: prefs,
+        appVersion: appVersion,
+        now: at.toUtc(),
+      );
+      final parsed = parseBackup(bytes);
+      final dir = snapshotDirectory(root);
+      await dir.create(recursive: true);
+      final id = _uniqueSnapshotId(dir, at);
+      final zip = File('${dir.path}${Platform.pathSeparator}$id.zip');
+      await zip.writeAsBytes(bytes, flush: true);
+      final meta = File('${dir.path}${Platform.pathSeparator}$id.json');
+      await meta.writeAsString(
+        jsonEncode({
+          'createdAt': at.toUtc().toIso8601String(),
+          'fileCount': parsed.files.length,
+          'prefCount': parsed.prefs.length,
+          'bytes': bytes.length,
+          'reason': 'pre-restore',
+        }),
+        flush: true,
+      );
+      await _pruneSnapshots(dir);
+      return BackupSnapshotInfo(
+        id: id,
+        createdAt: at,
+        fileCount: parsed.files.length,
+        prefCount: parsed.prefs.length,
+        byteSize: bytes.length,
+        file: zip,
+      );
+    } on BackupException {
+      rethrow;
+    } catch (e) {
+      throw BackupException('留下快照失败：$e');
+    }
+  }
+
+  static Future<List<BackupSnapshotInfo>> listSnapshots({Directory? docs}) async {
+    final root = docs ?? Storage.docsDir;
+    final dir = snapshotDirectory(root);
+    if (!await dir.exists()) return const [];
+    final out = <BackupSnapshotInfo>[];
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.uri.pathSegments.last;
+      if (!name.endsWith('.json')) continue;
+      final id = name.substring(0, name.length - 5);
+      final zip = File('${dir.path}${Platform.pathSeparator}$id.zip');
+      if (!await zip.exists()) continue;
+      try {
+        final json = jsonDecode(await entity.readAsString());
+        if (json is! Map) continue;
+        final created = DateTime.tryParse(json['createdAt'] as String? ?? '');
+        out.add(BackupSnapshotInfo(
+          id: id,
+          createdAt: created ?? DateTime.fromMillisecondsSinceEpoch(0),
+          fileCount: (json['fileCount'] as num?)?.toInt() ?? 0,
+          prefCount: (json['prefCount'] as num?)?.toInt() ?? 0,
+          byteSize: (json['bytes'] as num?)?.toInt() ?? await zip.length(),
+          file: zip,
+        ));
+      } catch (_) {
+        // 坏掉的清单跳过，不影响其它快照。
+      }
+    }
+    out.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    return out;
+  }
+
+  static Future<BackupArchive> readSnapshot(BackupSnapshotInfo info) async {
+    final bytes = await info.file.readAsBytes();
+    return openBackup(Uint8List.fromList(bytes));
+  }
+
+  static String _uniqueSnapshotId(Directory dir, DateTime at) {
+    String p2(int n) => n.toString().padLeft(2, '0');
+    String p3(int n) => n.toString().padLeft(3, '0');
+    final stamp = '${at.year}${p2(at.month)}${p2(at.day)}_'
+        '${p2(at.hour)}${p2(at.minute)}${p2(at.second)}_${p3(at.millisecond)}';
+    var id = 'pre_restore_$stamp';
+    var n = 2;
+    while (File('${dir.path}${Platform.pathSeparator}$id.zip').existsSync()) {
+      id = 'pre_restore_${stamp}_$n';
+      n++;
+    }
+    return id;
+  }
+
+  static Future<void> _pruneSnapshots(Directory dir) async {
+    final infos = <BackupSnapshotInfo>[];
+    await for (final entity in dir.list()) {
+      if (entity is! File || !entity.path.endsWith('.json')) continue;
+      final name = entity.uri.pathSegments.last;
+      final id = name.substring(0, name.length - 5);
+      final zip = File('${dir.path}${Platform.pathSeparator}$id.zip');
+      DateTime created = DateTime.fromMillisecondsSinceEpoch(0);
+      try {
+        final json = jsonDecode(await entity.readAsString());
+        if (json is Map) {
+          created = DateTime.tryParse(json['createdAt'] as String? ?? '') ?? created;
+        }
+      } catch (_) {}
+      infos.add(BackupSnapshotInfo(
+        id: id,
+        createdAt: created,
+        fileCount: 0,
+        prefCount: 0,
+        byteSize: 0,
+        file: zip,
+      ));
+    }
+    infos.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    for (var i = maxSnapshots; i < infos.length; i++) {
+      final info = infos[i];
+      if (await info.file.exists()) await info.file.delete();
+      final meta = File('${dir.path}${Platform.pathSeparator}${info.id}.json');
+      if (await meta.exists()) await meta.delete();
+    }
+  }
+
   static String? _relativePath(String rootPath, String filePath) {
     final rootPrefix =
         rootPath.endsWith(Platform.pathSeparator) ? rootPath : '$rootPath${Platform.pathSeparator}';
     if (!filePath.startsWith(rootPrefix)) return null;
     return filePath.substring(rootPrefix.length).replaceAll(Platform.pathSeparator, '/');
   }
+}
+
+/// 本机「恢复前」快照的清单。真正的数据在 [file] 指向的未加密 zip 里。
+class BackupSnapshotInfo {
+  const BackupSnapshotInfo({
+    required this.id,
+    required this.createdAt,
+    required this.fileCount,
+    required this.prefCount,
+    required this.byteSize,
+    required this.file,
+  });
+
+  final String id;
+  final DateTime createdAt;
+  final int fileCount;
+  final int prefCount;
+  final int byteSize;
+  final File file;
 }

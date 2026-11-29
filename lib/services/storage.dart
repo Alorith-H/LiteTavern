@@ -30,11 +30,15 @@ class ConversationData {
 class Storage {
   static late Directory _docs;
 
+  /// 文档目录是否已经就绪。备份弹层在测试里可能还没初始化存储。
+  static bool isReady = false;
+
   static Future<void> init() async {
     _docs = await getApplicationDocumentsDirectory();
     for (final dir in ['characters', 'conversations', 'worldbooks', 'groups']) {
       await Directory('${_docs.path}/$dir').create(recursive: true);
     }
+    isReady = true;
   }
 
   /// 测试用：跳过 path_provider，直接指定文档根目录。
@@ -42,6 +46,7 @@ class Storage {
   static void initForTest(Directory docs) {
     _docs = docs;
     _convMem.clear();
+    isReady = true;
   }
 
   /// 文档根目录（整库备份用）。
@@ -1364,7 +1369,8 @@ class AppSettings {
   static set updateCustomMirror(String v) =>
       _sp.setString(_kUpdateCustomMirror, v.trim());
   static const _kUpdateCustomMirror = 'update_custom_mirror';
-  /// 用户点了「稍后」的版本号：同版本不再自动弹出提醒。
+  /// 用户点了「忽略此版本」的版本号：自动检查不再提醒这一个版本。
+  /// 更新的版本仍会提醒；手动检查不受影响。空 = 没有忽略。
   static String get skippedUpdateVersion =>
       _sp.getString(_kSkippedUpdateVersion) ?? '';
   static set skippedUpdateVersion(String v) => v.trim().isEmpty

@@ -24,6 +24,7 @@ import '../services/context_usage.dart';
 import '../services/hit_stats.dart';
 import '../services/impersonate.dart';
 import '../services/macros.dart';
+import '../services/message_trash.dart';
 import '../services/prompt_audit.dart';
 import '../services/prompt_builder.dart';
 import '../services/reply_suggestions.dart';
@@ -39,6 +40,7 @@ import '../services/usage_cost.dart';
 import '../services/user_personas.dart';
 import '../services/world_info_engine.dart';
 import '../widgets/chat_search_sheet.dart';
+import '../widgets/message_trash_sheet.dart';
 import '../widgets/import_report_dialog.dart';
 import 'chat_tree_screen.dart';
 import 'group_host_screen.dart';
@@ -1938,7 +1940,7 @@ class _ChatScreenState extends State<ChatScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('清空对话'),
-        content: const Text('确定清空全部聊天记录，重新开始吗？'),
+        content: const Text('清空前的消息会放进回收站，可以还原。摘要和命中记录也会一起留下。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -1952,6 +1954,28 @@ class _ChatScreenState extends State<ChatScreen> {
       ),
     );
     if (ok != true || !mounted) return;
+    final removed = List<ChatMessage>.of(_messages);
+    final removedSummary = _summary;
+    final removedStats = _hitStats;
+    TrashBatch? trashed;
+    if (removed.isNotEmpty || removedSummary != null || removedStats != null) {
+      try {
+        trashed = await MessageTrash.add(
+          convId: _convId,
+          ownerId: _ownerId,
+          chatName: _chatTitle,
+          kind: TrashKind.clear,
+          insertAt: 0,
+          messages: removed,
+          summary: removedSummary,
+          hitStats: removedStats,
+        );
+      } catch (e) {
+        if (mounted) _toast('没能放进回收站，已取消清空：$e');
+        return;
+      }
+    }
+    if (!mounted) return;
     // 生成中清空（v0.10.0）：取消在途任务并立即释放同 key —— 目标占位
     // 已随清空消失，后台收尾不会把旧内容写回（_persist 找不到目标即跳过）；
     // 作废页内回调，杜绝流式文本追加进新开场白。
@@ -1988,6 +2012,9 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _save(force: true);
     _scrollToBottom();
+    if (trashed != null) {
+      _toastUndo('已清空，可在回收站还原', () => _restoreTrashBatch(trashed!));
+    }
   }
 
   void _rotateGreeting() {
@@ -2097,8 +2124,8 @@ class _ChatScreenState extends State<ChatScreen> {
           label: '这段聊天',
           icon: Icons.forum_outlined,
           description: _isGroup
-              ? '聊天列表 / 分支树 / 搜索 / 书签 / 作者注释 / 生成参数 / 世界书 / 变量 / 群聊主持'
-              : '聊天列表 / 分支树 / 搜索 / 书签 / 作者注释 / 生成参数 / 世界书 / 变量',
+              ? '聊天列表 / 分支树 / 搜索 / 书签 / 回收站 / 作者注释 / 生成参数 / 世界书 / 变量 / 群聊主持'
+              : '聊天列表 / 分支树 / 搜索 / 书签 / 回收站 / 作者注释 / 生成参数 / 世界书 / 变量',
           children: [
             SheetMenuItem(
               icon: Icons.forum_outlined,
@@ -2134,6 +2161,15 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () {
                 Navigator.pop(context);
                 _showBookmarks();
+              },
+            ),
+            SheetMenuItem(
+              icon: Icons.restore_from_trash_outlined,
+              title: '回收站',
+              subtitle: '还原这段聊天里删掉的消息',
+              onTap: () {
+                Navigator.pop(context);
+                _showTrash();
               },
             ),
             SheetMenuItem(
@@ -2233,7 +2269,7 @@ class _ChatScreenState extends State<ChatScreen> {
             SheetMenuItem(
               icon: Icons.bar_chart_outlined,
               title: '聊天统计',
-              subtitle: '条数、token、缓存命中与预计花费',
+              subtitle: '条数、token、按模型拆分、缓存命中与预计花费',
               onTap: () {
                 Navigator.pop(context);
                 _showChatStats();
@@ -2306,12 +2342,12 @@ class _ChatScreenState extends State<ChatScreen> {
           label: '危险操作',
           icon: Icons.warning_amber_outlined,
           danger: true,
-          description: '清空这段对话（不可恢复）',
+          description: '清空这段对话（可在回收站还原）',
           children: [
             SheetMenuItem(
               icon: Icons.delete_sweep_outlined,
               title: '清空对话',
-              subtitle: '只清空这一段聊天的本地记录，不可恢复',
+              subtitle: '只清空这一段，删掉的消息进回收站',
               danger: true,
               onTap: () {
                 Navigator.pop(context);
@@ -2613,6 +2649,14 @@ class _ChatScreenState extends State<ChatScreen> {
                     ? '${formatTokenCount(cachedSum)}（${(usage.cacheHitRatio * 100).toStringAsFixed(0)}%）'
                     : '0',
               ),
+              if (agg.byModel.isNotEmpty) ...[
+                const Divider(height: 18),
+                const Text(
+                  '按模型',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                ),
+                for (final row in agg.byModel) _modelStat(ctx, row),
+              ],
               _statLine(
                   '发送前上下文', '${formatTokenCount(contextTokens)}（估算）'),
               if (price.configured && hasUsage) ...[
@@ -2652,6 +2696,36 @@ class _ChatScreenState extends State<ChatScreen> {
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('好的'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _modelStat(BuildContext ctx, ModelUsageStat row) {
+    final scheme = Theme.of(ctx).colorScheme;
+    final usage = row.hasUsage
+        ? '输入 ${formatTokenCount(row.promptTokens)}'
+            '${row.approx ? '（估算）' : ''} · '
+            '输出 ${formatTokenCount(row.completionTokens)}'
+        : '没有用量记录';
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            row.label,
+            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '${row.replies} 条回复 · $usage',
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.35,
+              color: scheme.onSurfaceVariant,
+            ),
           ),
         ],
       ),
@@ -3584,7 +3658,7 @@ class _ChatScreenState extends State<ChatScreen> {
         SheetMenuItem(
           icon: Icons.delete_outline,
           title: '删除这一条',
-          subtitle: '只删这一条，前后对话保持连续',
+          subtitle: '先放进回收站，可以还原',
           danger: true,
           enabled: !_busy,
           onTap: () {
@@ -3595,7 +3669,7 @@ class _ChatScreenState extends State<ChatScreen> {
         SheetMenuItem(
           icon: Icons.delete_sweep_outlined,
           title: '删除这条及以后',
-          subtitle: '会一起删掉后面 ${_messages.length - index - 1} 条，不可撤销',
+          subtitle: '后面 ${_messages.length - index - 1} 条一起进回收站，可以还原',
           danger: true,
           enabled: !_busy,
           onTap: () {
@@ -3620,43 +3694,145 @@ class _ChatScreenState extends State<ChatScreen> {
     _toast(before ? '已取消隐藏，下一条回复会带上这条' : '已对模型隐藏，本地记录仍在');
   }
 
-  /// 删除单条消息（v0.24.0）。
+  /// 删除单条消息（v0.24.0，v0.48.0 起先进回收站）。
   Future<void> _deleteMessage(int index) async {
     if (index < 0 || index >= _messages.length) return;
     final ok = await _confirmDelete(
       title: '删除这一条消息？',
-      body: '只影响这一段聊天的本地记录，删掉后不可恢复。',
+      body: '只影响这一段聊天。删掉后先进回收站，可以还原。',
       confirmText: '删除',
     );
     if (ok != true || !mounted) return;
+    if (index < 0 || index >= _messages.length) return;
+    final removed = _messages[index];
+    final TrashBatch? batch;
+    try {
+      batch = await MessageTrash.add(
+        convId: _convId,
+        ownerId: _ownerId,
+        chatName: _chatTitle,
+        kind: TrashKind.single,
+        insertAt: index,
+        messages: [removed],
+      );
+    } catch (e) {
+      if (mounted) _toast('没能放进回收站，已取消删除：$e');
+      return;
+    }
+    if (batch == null || !mounted) return;
     setState(() {
-      _messages.removeAt(index);
+      if (index < _messages.length && identical(_messages[index], removed)) {
+        _messages.removeAt(index);
+      } else {
+        _messages.remove(removed);
+      }
       _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
-    _toast('已删除 1 条消息');
+    _toastUndo('已删除 1 条，可在回收站还原', () => _restoreTrashBatch(batch!));
   }
 
-  /// 删除这条及以后的消息（v0.24.0）。
+  /// 删除这条及以后的消息（v0.24.0，v0.48.0 起整批进回收站）。
   Future<void> _deleteMessagesFrom(int index) async {
     if (index < 0 || index >= _messages.length) return;
     final count = _messages.length - index;
     final ok = await _confirmDelete(
       title: '删除这条及以后？',
-      body: '会删除 $count 条消息（含这一条），不可恢复。'
+      body: '会把 $count 条消息放进回收站（含这一条），可以还原。'
           '想保留前面的分支，可以用「从这里创建分支」。',
       confirmText: '删除 $count 条',
     );
     if (ok != true || !mounted) return;
+    if (index < 0 || index >= _messages.length) return;
+    final removed = List<ChatMessage>.of(_messages.sublist(index));
+    final TrashBatch? batch;
+    try {
+      batch = await MessageTrash.add(
+        convId: _convId,
+        ownerId: _ownerId,
+        chatName: _chatTitle,
+        kind: TrashKind.range,
+        insertAt: index,
+        messages: removed,
+      );
+    } catch (e) {
+      if (mounted) _toast('没能放进回收站，已取消删除：$e');
+      return;
+    }
+    if (batch == null || !mounted) return;
     setState(() {
-      _messages.removeRange(index, _messages.length);
+      var end = index;
+      while (end < _messages.length &&
+          end - index < removed.length &&
+          identical(_messages[end], removed[end - index])) {
+        end++;
+      }
+      if (end > index) _messages.removeRange(index, end);
       _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
     _followBottom();
-    _toast('已删除 $count 条消息');
+    _toastUndo('已删除 ${removed.length} 条，可在回收站还原', () => _restoreTrashBatch(batch!));
+  }
+
+  Future<void> _showTrash() {
+    return showMessageTrashSheet(
+      context: context,
+      load: () => MessageTrash.load(_convId),
+      onRestore: _restoreTrashBatch,
+      onPurge: (batch) => MessageTrash.remove(batch.convId, batch.id),
+    );
+  }
+
+  /// 把回收站里的一批放回当前会话。清空类会先把现在的内容再存进回收站。
+  Future<void> _restoreTrashBatch(TrashBatch batch) async {
+    if (!mounted || batch.convId != _convId) return;
+    final existing = await MessageTrash.load(_convId);
+    if (!existing.any((b) => b.id == batch.id) || !mounted) return;
+    if (batch.kind == TrashKind.clear) {
+      final current = List<ChatMessage>.of(_messages);
+      if (current.isNotEmpty || _summary != null || _hitStats != null) {
+        await MessageTrash.add(
+          convId: _convId,
+          ownerId: _ownerId,
+          chatName: _chatTitle,
+          kind: TrashKind.clear,
+          insertAt: 0,
+          messages: current,
+          summary: _summary,
+          hitStats: _hitStats,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        _messages = List<ChatMessage>.of(batch.messages);
+        _summary = batch.summary;
+        _hitStats = batch.hitStats;
+        _msgCache.clear();
+        ChatIndexCache.instance.invalidate();
+      });
+    } else {
+      setState(() {
+        _messages = insertMessages(_messages, batch.insertAt, batch.messages);
+        _msgCache.clear();
+        ChatIndexCache.instance.invalidate();
+      });
+    }
+    await MessageTrash.remove(batch.convId, batch.id);
+    _save(force: true);
+    if (mounted) _toast('已还原 ${batch.messages.length} 条消息');
+  }
+
+  void _toastUndo(String msg, VoidCallback onUndo) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        action: SnackBarAction(label: '撤销', onPressed: onUndo),
+      ),
+    );
   }
 
   Future<bool?> _confirmDelete({
@@ -4364,7 +4540,7 @@ class _ChatListSheetState extends State<_ChatListSheet> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('删除聊天「${info.name}」？'),
-        content: const Text('这段聊天的消息会被删除，无法恢复。'),
+        content: const Text('这段聊天会先放进回收站，可以还原。书签会跟着留下，彻底删除时才清掉。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -4377,11 +4553,83 @@ class _ChatListSheetState extends State<_ChatListSheet> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    final data = await Storage.loadConversationData(info.id);
+    final TrashBatch? batch;
+    try {
+      batch = await MessageTrash.add(
+        convId: info.id,
+        ownerId: widget.ownerId,
+        chatName: info.name,
+        kind: TrashKind.chat,
+        insertAt: 0,
+        messages: data.messages,
+        summary: data.summary,
+        hitStats: data.hitStats,
+        parentId: info.parentId,
+        forkIndex: info.forkIndex,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('没能放进回收站，已取消删除：$e')),
+      );
+      return;
+    }
+    if (batch == null) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('没能放进回收站，已取消删除')),
+      );
+      return;
+    }
     await Storage.deleteConversation(info.id);
-    await BookmarkStore.clear(info.id);
     await ChatIndex.remove(widget.ownerId, info.id);
     await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('已删除「${info.name}」，可在回收站还原')),
+    );
+  }
+
+  Future<void> _showDeletedChats() {
+    return showMessageTrashSheet(
+      context: context,
+      title: '已删除的聊天',
+      emptyHint: '没有可还原的聊天。',
+      load: () => MessageTrash.loadForOwner(
+        widget.ownerId,
+        kind: TrashKind.chat,
+      ),
+      onRestore: (batch) async {
+        final still = await MessageTrash.load(batch.convId);
+        if (!still.any((b) => b.id == batch.id)) return;
+        await Storage.saveConversation(
+          batch.convId,
+          batch.messages,
+          summary: batch.summary,
+          hitStats: batch.hitStats,
+        );
+        await ChatIndex.touch(
+          batch.ownerId.isEmpty ? widget.ownerId : batch.ownerId,
+          convId: batch.convId,
+          messageCount: batch.messages.length,
+          name: batch.chatName,
+          parentId: batch.parentId,
+          forkIndex: batch.forkIndex,
+        );
+        await MessageTrash.remove(batch.convId, batch.id);
+        await _load();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('已还原聊天「${batch.chatName}」')),
+        );
+      },
+      onPurge: (batch) async {
+        await MessageTrash.remove(batch.convId, batch.id);
+        await BookmarkStore.clear(batch.convId);
+      },
+    );
   }
 
   static String _timeLabel(int ms) {
@@ -4421,7 +4669,19 @@ class _ChatListSheetState extends State<_ChatListSheet> {
                     ),
                   ),
                 ),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: _showDeletedChats,
+                  child: const Text('回收站'),
+                ),
                 TextButton.icon(
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
                   onPressed: widget.onCreate,
                   icon: const Icon(Icons.add_comment_outlined, size: 18),
                   label: const Text('新建聊天'),
