@@ -193,8 +193,17 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 尚未测到高度时的保守估计（不含底部安全区）。
   static const double _floatingBarFallbackHeight = 78;
 
-  /// 浮动输入栏左右内缩；整排 [胶囊 | 8 | 发送] 都用它。
+  /// 浮动输入栏左右内缩；发送钮已收进胶囊，整颗胶囊用它。
   static const double _composerSideInset = 32;
+
+  /// 单行胶囊外高：4（上）+ 36（控件）+ 4（下）= 44。
+  static const double _composerPillHeight = 44;
+
+  /// 胶囊四周留白；控件不贴胶囊边缘。
+  static const double _composerPillPadding = 4;
+
+  /// 胶囊内 + / 麦克风 / 发送的圆直径：4 + 36 + 4 = 44。
+  static const double _composerControlSize = 36;
   List<MemoryFact> _memories = const [];
   bool _listening = false;
   Dictation? _dictation;
@@ -4793,8 +4802,8 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// 输入栏主体：一颗连续胶囊（+ / 输入框 / 麦克风）+ 胶囊外右侧发送钮。
-  /// 相册、替我说一句、生成建议都收进「+」菜单，不再占用胶囊外的按钮位。
+  /// 输入栏主体：一整颗胶囊（+ / 输入框 / 麦克风 / 发送）。
+  /// 发送钮在胶囊内右侧；相册、替我说一句、生成建议都收进「+」菜单。
   Widget _buildComposerRow(ColorScheme scheme) {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final busy = _generating || _summarizing;
@@ -4803,134 +4812,143 @@ class _ChatScreenState extends State<ChatScreen> {
         dark ? const Color(0xFF3A3733) : const Color(0xFFF0EFEC);
     final disabledFill = circleColor.withValues(alpha: 0.55);
 
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            decoration: BoxDecoration(
-              color: pillColor,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.06)
-                    : Colors.black.withValues(alpha: 0.05),
+    return Container(
+      constraints: const BoxConstraints(minHeight: _composerPillHeight),
+      padding: const EdgeInsets.all(_composerPillPadding),
+      decoration: BoxDecoration(
+        color: pillColor,
+        borderRadius: BorderRadius.circular(28),
+        border: Border.all(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.05),
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
+            blurRadius: dark ? 16 : 12,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          PopupMenuButton<_ComposerAction>(
+            enabled: !busy,
+            tooltip: '添加',
+            offset: const Offset(0, -8),
+            onSelected: (action) {
+              switch (action) {
+                case _ComposerAction.album:
+                  _pickChatImage();
+                  break;
+                case _ComposerAction.impersonate:
+                  _impersonate();
+                  break;
+                case _ComposerAction.suggestions:
+                  _suggestReplies();
+                  break;
+              }
+            },
+            itemBuilder: (context) => _composerMenuItems(scheme),
+            child: Container(
+              width: _composerControlSize,
+              height: _composerControlSize,
+              decoration: BoxDecoration(
+                color: busy ? disabledFill : circleColor,
+                shape: BoxShape.circle,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
-                  blurRadius: dark ? 16 : 12,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                PopupMenuButton<_ComposerAction>(
-                  enabled: !busy,
-                  tooltip: '添加',
-                  offset: const Offset(0, -8),
-                  onSelected: (action) {
-                    switch (action) {
-                      case _ComposerAction.album:
-                        _pickChatImage();
-                        break;
-                      case _ComposerAction.impersonate:
-                        _impersonate();
-                        break;
-                      case _ComposerAction.suggestions:
-                        _suggestReplies();
-                        break;
-                    }
-                  },
-                  itemBuilder: (context) => _composerMenuItems(scheme),
-                  child: Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      color: busy ? disabledFill : circleColor,
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.add,
-                      size: 22,
-                      color: busy
-                          ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
-                          : scheme.onSurface,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: TextField(
-                    controller: _inputCtrl,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    // 全局 InputDecorationTheme 是 filled + 10px 描边，
-                    // 这里必须全部关掉：文字直接落在胶囊面上。
-                    decoration: InputDecoration(
-                      hintText: '说点什么…',
-                      filled: false,
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      errorBorder: InputBorder.none,
-                      focusedErrorBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
-                      ),
-                      hintStyle: TextStyle(
-                        fontSize: 15,
-                        color: dark
-                            ? scheme.onSurfaceVariant
-                            : const Color(0xFF8E8A83),
-                      ),
-                    ),
-                    style: TextStyle(fontSize: 15, color: scheme.onSurface),
-                    // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
-                    onChanged: (_) => _syncInputEmpty(),
-                    onSubmitted: (_) => _send(),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                IconButton(
-                  onPressed: busy ? null : _toggleSpeech,
-                  padding: EdgeInsets.zero,
-                  constraints:
-                      const BoxConstraints.tightFor(width: 40, height: 40),
-                  tooltip: _listening ? '停止听写' : '语音输入',
-                  style: IconButton.styleFrom(
-                    backgroundColor: _listening ? scheme.primary : circleColor,
-                    foregroundColor: _listening
-                        ? scheme.onPrimary
-                        : scheme.onSurfaceVariant,
-                    disabledBackgroundColor: disabledFill,
-                    disabledForegroundColor:
-                        scheme.onSurfaceVariant.withValues(alpha: 0.4),
-                    shape: const CircleBorder(),
-                  ),
-                  icon: Icon(
-                    _listening ? Icons.mic : Icons.mic_none_outlined,
-                    size: 20,
-                  ),
-                ),
-              ],
+              child: Icon(
+                Icons.add,
+                size: 20,
+                color: busy
+                    ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
+                    : scheme.onSurface,
+              ),
             ),
           ),
-        ),
-        const SizedBox(width: 8),
-        // 发送钮：40dp 圆形。胶囊外、独立黑色实心，空输入/生成中各自弱化。
-        ValueListenableBuilder<bool>(
-          valueListenable: _inputEmpty,
-          builder: (context, empty, _) =>
-              _buildComposerSend(scheme, dark: dark, empty: empty, busy: busy),
-        ),
-      ],
+          Expanded(
+            child: TextField(
+              controller: _inputCtrl,
+              minLines: 1,
+              maxLines: 5,
+              textInputAction: TextInputAction.newline,
+              // 全局 InputDecorationTheme 是 filled + 10px 描边，
+              // 这里必须全部关掉：文字直接落在胶囊面上。
+              decoration: InputDecoration(
+                hintText: '说点什么…',
+                filled: false,
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                errorBorder: InputBorder.none,
+                focusedErrorBorder: InputBorder.none,
+                // isCollapsed 去掉 InputDecorator 的额外最小高度，
+                // 避免单行输入把 44dp 胶囊撑到约 50dp。
+                isCollapsed: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 9,
+                ),
+                hintStyle: TextStyle(
+                  fontSize: 15,
+                  height: 1.2,
+                  color: dark
+                      ? scheme.onSurfaceVariant
+                      : const Color(0xFF8E8A83),
+                ),
+              ),
+              style: TextStyle(
+                fontSize: 15,
+                height: 1.2,
+                color: scheme.onSurface,
+              ),
+              // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
+              onChanged: (_) => _syncInputEmpty(),
+              onSubmitted: (_) => _send(),
+            ),
+          ),
+          IconButton(
+            onPressed: busy ? null : _toggleSpeech,
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(
+              width: _composerControlSize,
+              height: _composerControlSize,
+            ),
+            tooltip: _listening ? '停止听写' : '语音输入',
+            style: IconButton.styleFrom(
+              backgroundColor: _listening ? scheme.primary : circleColor,
+              foregroundColor: _listening
+                  ? scheme.onPrimary
+                  : scheme.onSurfaceVariant,
+              disabledBackgroundColor: disabledFill,
+              disabledForegroundColor:
+                  scheme.onSurfaceVariant.withValues(alpha: 0.4),
+              // 36dp 视觉尺寸即是布局尺寸，否则 48dp 点击区会把胶囊撑高。
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: const CircleBorder(),
+            ),
+            icon: Icon(
+              _listening ? Icons.mic : Icons.mic_none_outlined,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 4),
+          // 发送钮：胶囊内右侧 36dp 圆形，与 + / 麦克风底对齐。
+          ValueListenableBuilder<bool>(
+            valueListenable: _inputEmpty,
+            builder: (context, empty, _) => _buildComposerSend(
+              scheme,
+              dark: dark,
+              empty: empty,
+              busy: busy,
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -5006,7 +5024,7 @@ class _ChatScreenState extends State<ChatScreen> {
     ];
   }
 
-  /// 胶囊外的发送钮：生成中红色停止；否则黑色上箭头（空输入变灰）。
+  /// 胶囊内的发送钮：生成中红色停止；否则黑色上箭头（空输入变灰）。
   Widget _buildComposerSend(
     ColorScheme scheme, {
     required bool dark,
@@ -5017,38 +5035,42 @@ class _ChatScreenState extends State<ChatScreen> {
       return IconButton(
         onPressed: _generating ? _stop : _cancelSummarize,
         padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        constraints: const BoxConstraints.tightFor(
+          width: _composerControlSize,
+          height: _composerControlSize,
+        ),
         tooltip: '停止',
         style: IconButton.styleFrom(
           backgroundColor: scheme.error,
           foregroundColor: scheme.onError,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           shape: const CircleBorder(),
         ),
-        icon: const Icon(Icons.stop_outlined, size: 20),
+        icon: const Icon(Icons.stop_outlined, size: 18),
       );
     }
-    final enabled = !empty;
-    final disabledFill =
-        dark ? const Color(0xFF34312D) : const Color(0xFFEDEBE6);
-    final disabledInk =
-        dark ? const Color(0xFF77726A) : const Color(0xFFB4B0A7);
+    // 空输入时 _send 会直接返回。发送键保持实心黑底白箭头，
+    // 收进深色胶囊后若再换成深灰，看起来会像第二个麦克风。
     return IconButton(
       onPressed: _send,
       padding: EdgeInsets.zero,
-      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      constraints: const BoxConstraints.tightFor(
+        width: _composerControlSize,
+        height: _composerControlSize,
+      ),
       tooltip: '发送',
       style: IconButton.styleFrom(
-        backgroundColor: enabled ? Colors.black : disabledFill,
-        foregroundColor: enabled ? Colors.white : disabledInk,
-        disabledBackgroundColor: disabledFill,
-        disabledForegroundColor: disabledInk,
-        // 深色页面上纯黑会融进 #151412：给启用态一圈很细的亮边。
-        side: enabled && dark
+        backgroundColor: Colors.black,
+        // 空输入仍是黑底白箭头，只把箭头稍微收一点亮度。
+        foregroundColor: Colors.white.withValues(alpha: empty ? 0.82 : 1),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        // 深色页面上纯黑会融进胶囊：给一圈很细的亮边。
+        side: dark
             ? BorderSide(color: Colors.white.withValues(alpha: 0.24))
             : BorderSide.none,
         shape: const CircleBorder(),
       ),
-      icon: const Icon(Icons.arrow_upward_rounded, size: 21),
+      icon: const Icon(Icons.arrow_upward_rounded, size: 19),
     );
   }
 }
