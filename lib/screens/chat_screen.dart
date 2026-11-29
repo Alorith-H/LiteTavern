@@ -109,6 +109,9 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
+/// 输入栏「+」菜单里的动作：相册 + 当前助手模式的快捷动作。
+enum _ComposerAction { album, impersonate, suggestions }
+
 class _ChatScreenState extends State<ChatScreen> {
   CharacterCard? _card;
 
@@ -276,6 +279,8 @@ class _ChatScreenState extends State<ChatScreen> {
   void initState() {
     super.initState();
     _scrollCtrl.addListener(_onScroll);
+    // 程序化写入（截图预热、替我说一句、听写等）也要刷新发送钮的可用态
+    _inputCtrl.addListener(_syncInputEmpty);
     _load();
   }
 
@@ -303,6 +308,7 @@ class _ChatScreenState extends State<ChatScreen> {
     _api.dispose();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
+    _inputCtrl.removeListener(_syncInputEmpty);
     _inputCtrl.dispose();
     _inputEmpty.dispose();
     super.dispose();
@@ -3059,9 +3065,8 @@ class _ChatScreenState extends State<ChatScreen> {
     return total;
   }
 
-  /// 输入框上方的上下文占用提示（v0.14.2）。
-  /// v0.50.0：占用低时只留一条很淡的进度条，不显示百分比；
-  /// 到 40% 或超过预算才用安静的小字提示。点按打开明细。
+  /// 输入框上方的上下文占用提示（v0.14.2）：细进度条 + 百分比。
+  /// 刻意做得不显眼（2.5px、低透明度、9.5px 小字），点按打开明细。
   Widget _buildContextHint(ColorScheme scheme) {
     final window = AppSettings.contextWindow;
     if (window <= 0) return const SizedBox.shrink();
@@ -3075,8 +3080,6 @@ class _ChatScreenState extends State<ChatScreen> {
     final percentLabel = rawPercent < 10
         ? rawPercent.toStringAsFixed(1)
         : '${contextPercent(total, window)}';
-    // 低于 40% 且未超预算时不再展示数字，避免像调试信息。
-    final showLabel = over || rawPercent >= 40;
     return InkWell(
       onTap: _showContextUsage,
       borderRadius: BorderRadius.circular(4),
@@ -3090,26 +3093,20 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: LinearProgressIndicator(
                   value: ratio,
                   minHeight: 2.5,
-                  color: color.withValues(
-                    alpha: over ? 0.9 : (showLabel ? 0.5 : 0.28),
-                  ),
+                  color: color.withValues(alpha: over ? 0.9 : 0.5),
                   backgroundColor:
                       scheme.surfaceContainerHighest.withValues(alpha: 0.5),
                 ),
               ),
             ),
-            if (showLabel) ...[
-              const SizedBox(width: 8),
-              Text(
-                '上下文 $percentLabel%',
-                style: TextStyle(
-                  fontSize: 9.5,
-                  color: over
-                      ? scheme.error
-                      : scheme.onSurfaceVariant.withValues(alpha: 0.55),
-                ),
+            const SizedBox(width: 8),
+            Text(
+              '上下文 $percentLabel%',
+              style: TextStyle(
+                fontSize: 9.5,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
               ),
-            ],
+            ),
           ],
         ),
       ),
@@ -3379,16 +3376,13 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 主题（亮度+主题色）/ 宽度 / 字号 / 排版 / 显示开关变化 → 气泡缓存整体失效
+    // 主题（亮度+主题色）/ 宽度 / 字号 / 时间戳开关变化 → 气泡缓存整体失效
     final cacheToken = (
       Theme.of(context).brightness,
       scheme.primary.toARGB32(),
       MediaQuery.sizeOf(context).width,
       AppSettings.chatFontSize,
       AppSettings.showTimestamps,
-      AppSettings.showMessageUsage,
-      AppSettings.chatLayout,
-      AppSettings.richTextEnabled,
     );
     if (cacheToken != _cacheToken) {
       _cacheToken = cacheToken;
@@ -3539,12 +3533,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final novel = layout == ChatLayout.novel;
     final senderLabel = isUser ? '' : _senderLabelOf(m);
 
-    // 气泡令牌（v0.50.0）：用户 = accent 16% 淡底 + 极淡同色描边、右侧、
-    // 圆角 16（右下 4）；角色 = surface 纸卡 + 更清楚的 ink hairline、
-    // 左侧、圆角 16（左下 4）；无阴影。深色下描边同样保持可见。
-    final isDark = scheme.brightness == Brightness.dark;
-    final assistantBorder =
-        scheme.onSurface.withValues(alpha: isDark ? 0.22 : 0.16);
+    // 气泡令牌：用户 = accent 10% 淡底、右侧、圆角 16（右下 4）；
+    // 角色 = surface 底 + hairline 描边、左侧、圆角 16（左下 4）；无阴影。
     Widget bubble = Container(
       margin: EdgeInsets.symmetric(vertical: style.verticalMargin),
       padding: EdgeInsets.symmetric(
@@ -3557,13 +3547,9 @@ class _ChatScreenState extends State<ChatScreen> {
       decoration: style.bubble
           ? BoxDecoration(
               color: isUser
-                  ? scheme.primary.withValues(alpha: 0.16)
+                  ? scheme.primary.withValues(alpha: 0.10)
                   : scheme.surface,
-              border: Border.all(
-                color: isUser
-                    ? scheme.primary.withValues(alpha: 0.12)
-                    : assistantBorder,
-              ),
+              border: isUser ? null : Border.all(color: scheme.outline),
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(16),
                 topRight: const Radius.circular(16),
@@ -3646,7 +3632,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 text: DisplayRegexLibrary.apply(m.content, isUser: isUser),
                 style: TextStyle(
                   fontSize: fontSize,
-                  height: AppType.chatHeight,
+                  height: 1.5,
                   color: scheme.onSurface,
                 ),
                 // 流式生成时末尾跟一个闪烁光标，看起来是「正在写」，
@@ -3658,7 +3644,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 DisplayRegexLibrary.apply(m.content, isUser: isUser),
                 style: TextStyle(
                   fontSize: fontSize,
-                  height: AppType.chatHeight,
+                  height: 1.5,
                   color: scheme.onSurface,
                 ),
               ),
@@ -3746,14 +3732,24 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // AI：默认只显示时间（若开了时间戳）；用量与模型名要显式打开开关。
-    // 用户：时间戳开关下的时间行。
+    // AI：模型名 + token/时间小字行；用户：时间戳开关下的时间行
     String? infoLine;
     if (!isUser) {
+      final usage = m.currentVariantUsage;
+      String? tokens;
+      if (usage != null) {
+        final a = usage.estimated ? '约' : '';
+        final pin = formatTokenCount(usage.prompt!);
+        final cout = formatTokenCount(usage.completion!);
+        tokens = showTs
+            ? '$a输入 $pin · $a输出 $cout'
+            : '$a输入 $pin · $a输出 $cout tokens';
+      }
+      final modelName = (m.model ?? '').trim();
       final parts = <String>[
         // v0.21.1：顺序为「输入/输出 → 模型名 → 时间」
-        if (AppSettings.showMessageUsage)
-          ?_messageUsageLine(m, withTokensWord: !showTs),
+        ?tokens,
+        if (modelName.isNotEmpty) modelName,
         if (showTs) _formatTime(m.timestamp),
       ];
       infoLine = parts.isEmpty ? null : parts.join(' · ');
@@ -3888,23 +3884,6 @@ class _ChatScreenState extends State<ChatScreen> {
     return '${p2(d.month)}-${p2(d.day)} ${p2(d.hour)}:${p2(d.minute)}';
   }
 
-  /// 一条回复的用量摘要：输入 / 输出 token + 模型名，缺哪段就跳过哪段。
-  /// [withTokensWord] 仅用于气泡下方的小字行，长按复制时保持简短。
-  String? _messageUsageLine(ChatMessage m, {required bool withTokensWord}) {
-    final parts = <String>[];
-    final usage = m.currentVariantUsage;
-    if (usage != null) {
-      final a = usage.estimated ? '约' : '';
-      final pin = formatTokenCount(usage.prompt!);
-      final cout = formatTokenCount(usage.completion!);
-      final suffix = withTokensWord ? ' tokens' : '';
-      parts.add('$a输入 $pin · $a输出 $cout$suffix');
-    }
-    final modelName = (m.model ?? '').trim();
-    if (modelName.isNotEmpty) parts.add(modelName);
-    return parts.isEmpty ? null : parts.join(' · ');
-  }
-
   /// 长按消息 → 复制 / 编辑 / 重新生成（仅最后一条 AI 回复）。
   void _showMessageActions(ChatMessage m) {
     if (m.content.isEmpty) return;
@@ -3916,8 +3895,6 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages.take(index).any((x) => x.role == 'user');
     final isUser = m.role == 'user';
     final hiddenHint = m.hidden ? '恢复后这条会重新发给模型' : '本地仍然保留并显示，只是不再发给模型';
-    // 用量默认不在气泡下显示，但长按始终能看到；没有用量也没有模型名时不加这一项。
-    final usageLine = _messageUsageLine(m, withTokensWord: false);
 
     // v0.39.0：按「查看与修改 / 剧情 / 给模型 / 危险操作」分组，
     // 删除类统一放最后并标红。
@@ -3951,20 +3928,6 @@ class _ChatScreenState extends State<ChatScreen> {
             _editMessage(m);
           },
         ),
-        if (usageLine != null)
-          SheetMenuItem(
-            icon: Icons.toll_outlined,
-            title: '这条的用量',
-            subtitle: usageLine,
-            onTap: () async {
-              Navigator.pop(context);
-              await Clipboard.setData(ClipboardData(text: usageLine));
-              if (!mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('已复制')),
-              );
-            },
-          ),
         const SheetMenuSection('剧情'),
         if (canRegen)
           SheetMenuItem(
@@ -4627,154 +4590,269 @@ class _ChatScreenState extends State<ChatScreen> {
                   ],
                 ),
               ),
-            Row(
+            _buildComposerRow(scheme),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 输入栏主体：一颗连续胶囊（+ / 输入框 / 麦克风）+ 胶囊外右侧发送钮。
+  /// 相册、替我说一句、生成建议都收进「+」菜单，不再占用胶囊外的按钮位。
+  Widget _buildComposerRow(ColorScheme scheme) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final busy = _generating || _summarizing;
+    final pillColor = dark ? const Color(0xFF2A2824) : Colors.white;
+    final circleColor =
+        dark ? const Color(0xFF3A3733) : const Color(0xFFF0EFEC);
+    final disabledFill = circleColor.withValues(alpha: 0.55);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
+              color: pillColor,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.black.withValues(alpha: 0.05),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
+                  blurRadius: 10,
+                  offset: const Offset(0, 2),
+                ),
+              ],
+            ),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                SizedBox(
-                  width: 34,
-                  height: 40,
-                  child: IconButton(
-                    onPressed: (_generating || _summarizing) ? null : _toggleSpeech,
-                    padding: EdgeInsets.zero,
-                    tooltip: _listening ? '停止听写' : '语音输入',
-                    icon: Icon(
-                      _listening ? Icons.mic : Icons.mic_none_outlined,
-                      size: 18,
-                      color: _listening ? scheme.primary : scheme.onSurfaceVariant,
+                PopupMenuButton<_ComposerAction>(
+                  enabled: !busy,
+                  tooltip: '添加',
+                  offset: const Offset(0, -8),
+                  onSelected: (action) {
+                    switch (action) {
+                      case _ComposerAction.album:
+                        _pickChatImage();
+                        break;
+                      case _ComposerAction.impersonate:
+                        _impersonate();
+                        break;
+                      case _ComposerAction.suggestions:
+                        _suggestReplies();
+                        break;
+                    }
+                  },
+                  itemBuilder: (context) => _composerMenuItems(scheme),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: busy ? disabledFill : circleColor,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      Icons.add,
+                      size: 22,
+                      color: busy
+                          ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
+                          : scheme.onSurface,
                     ),
                   ),
                 ),
-                SizedBox(
-                  width: 34,
-                  height: 40,
-                  child: IconButton(
-                    onPressed: (_generating || _summarizing) ? null : _pickChatImage,
-                    padding: EdgeInsets.zero,
-                    tooltip: '从相册添加图片',
-                    icon: Icon(
-                      Icons.image_outlined,
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                // 「替我说一句」/「生成建议回复」二选一（v0.18.0）：
-                // 只渲染当前模式对应的按钮；都关闭时左侧完全不占位
-                if (AppSettings.assistMode == AssistMode.impersonate) ...[
-                  SizedBox(
-                    width: 34,
-                    height: 40,
-                    child: IconButton(
-                      onPressed: (_impersonating || _generating || _summarizing)
-                          ? null
-                          : _impersonate,
-                      padding: EdgeInsets.zero,
-                      constraints:
-                          const BoxConstraints(minWidth: 34, minHeight: 40),
-                      tooltip: '替我说一句',
-                      icon: _impersonating
-                          ? SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: scheme.onSurfaceVariant,
-                              ),
-                            )
-                          : Icon(
-                              Icons.record_voice_over_outlined,
-                              size: 18,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                ],
-                // 手动生成建议：AI 回复后忘了自动生成、或想换一批时点这里
-                if (AppSettings.assistMode == AssistMode.suggestions) ...[
-                  SizedBox(
-                    width: 34,
-                    height: 40,
-                    child: IconButton(
-                      onPressed: (_suggesting || _generating || _summarizing)
-                          ? null
-                          : _suggestReplies,
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints(
-                          minWidth: 34, minHeight: 40),
-                      tooltip: '生成建议回复',
-                      icon: Icon(
-                        Icons.auto_awesome,
-                        size: 18,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                ],
                 Expanded(
                   child: TextField(
                     controller: _inputCtrl,
                     minLines: 1,
                     maxLines: 5,
                     textInputAction: TextInputAction.newline,
-                    decoration: const InputDecoration(
+                    // 全局 InputDecorationTheme 是 filled + 10px 描边，
+                    // 这里必须全部关掉：文字直接落在胶囊面上。
+                    decoration: InputDecoration(
                       hintText: '说点什么…',
-                      contentPadding:
-                          EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      filled: false,
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      hintStyle: TextStyle(
+                        fontSize: 15,
+                        color: dark
+                            ? scheme.onSurfaceVariant
+                            : const Color(0xFF8E8A83),
+                      ),
                     ),
+                    style: TextStyle(fontSize: 15, color: scheme.onSurface),
                     // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
                     onChanged: (_) => _syncInputEmpty(),
                     onSubmitted: (_) => _send(),
                   ),
                 ),
-                const SizedBox(width: 10),
-                // 发送钮：40dp 圆形 accent 实心；停止态红色；空输入弱化
-                //（摘要进行中也显示停止钮，按下 = 取消摘要）
-                ValueListenableBuilder<bool>(
-                  valueListenable: _inputEmpty,
-                  builder: (context, empty, _) => SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: (_generating || _summarizing)
-                        ? IconButton(
-                            onPressed:
-                                _generating ? _stop : _cancelSummarize,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 40, minHeight: 40),
-                            style: IconButton.styleFrom(
-                              backgroundColor: scheme.error,
-                              foregroundColor: scheme.onError,
-                              shape: const CircleBorder(),
-                            ),
-                            icon: const Icon(Icons.stop_outlined, size: 20),
-                            tooltip: '停止',
-                          )
-                        : IconButton(
-                            onPressed: _send,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(
-                                minWidth: 40, minHeight: 40),
-                            style: IconButton.styleFrom(
-                              backgroundColor: empty
-                                  ? scheme.onSurface.withValues(alpha: 0.06)
-                                  : scheme.primary,
-                              foregroundColor: empty
-                                  ? scheme.onSurfaceVariant
-                                  : scheme.onPrimary,
-                              shape: const CircleBorder(),
-                            ),
-                            icon: const Icon(Icons.send_outlined, size: 20),
-                            tooltip: '发送',
-                          ),
+                const SizedBox(width: 4),
+                IconButton(
+                  onPressed: busy ? null : _toggleSpeech,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 40, height: 40),
+                  tooltip: _listening ? '停止听写' : '语音输入',
+                  style: IconButton.styleFrom(
+                    backgroundColor: _listening ? scheme.primary : circleColor,
+                    foregroundColor: _listening
+                        ? scheme.onPrimary
+                        : scheme.onSurfaceVariant,
+                    disabledBackgroundColor: disabledFill,
+                    disabledForegroundColor:
+                        scheme.onSurfaceVariant.withValues(alpha: 0.4),
+                    shape: const CircleBorder(),
+                  ),
+                  icon: Icon(
+                    _listening ? Icons.mic : Icons.mic_none_outlined,
+                    size: 20,
                   ),
                 ),
               ],
             ),
-          ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        // 发送钮：40dp 圆形。胶囊外、独立黑色实心，空输入/生成中各自弱化。
+        ValueListenableBuilder<bool>(
+          valueListenable: _inputEmpty,
+          builder: (context, empty, _) =>
+              _buildComposerSend(scheme, dark: dark, empty: empty, busy: busy),
+        ),
+      ],
+    );
+  }
+
+  /// 「+」菜单：相册常驻，助手快捷动作跟随 AssistMode。
+  List<PopupMenuEntry<_ComposerAction>> _composerMenuItems(
+    ColorScheme scheme,
+  ) {
+    final busy = _generating || _summarizing;
+    return [
+      PopupMenuItem(
+        value: _ComposerAction.album,
+        enabled: !busy,
+        child: Tooltip(
+          message: '从相册添加图片',
+          child: Row(
+            children: [
+              Icon(
+                Icons.image_outlined,
+                size: 20,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 12),
+              const Text('从相册添加图片'),
+            ],
+          ),
         ),
       ),
+      if (AppSettings.assistMode == AssistMode.impersonate)
+        PopupMenuItem(
+          value: _ComposerAction.impersonate,
+          enabled: !(_impersonating || busy),
+          child: Tooltip(
+            message: '替我说一句',
+            child: Row(
+              children: [
+                if (_impersonating)
+                  const SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                else
+                  Icon(
+                    Icons.record_voice_over_outlined,
+                    size: 20,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                const SizedBox(width: 12),
+                const Text('替我说一句'),
+              ],
+            ),
+          ),
+        ),
+      if (AppSettings.assistMode == AssistMode.suggestions)
+        PopupMenuItem(
+          value: _ComposerAction.suggestions,
+          enabled: !(_suggesting || busy),
+          child: Tooltip(
+            message: '生成建议回复',
+            child: Row(
+              children: [
+                Icon(
+                  Icons.auto_awesome,
+                  size: 20,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                const Text('生成建议回复'),
+              ],
+            ),
+          ),
+        ),
+    ];
+  }
+
+  /// 胶囊外的发送钮：生成中红色停止；否则黑色上箭头（空输入变灰）。
+  Widget _buildComposerSend(
+    ColorScheme scheme, {
+    required bool dark,
+    required bool empty,
+    required bool busy,
+  }) {
+    if (busy) {
+      return IconButton(
+        onPressed: _generating ? _stop : _cancelSummarize,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+        tooltip: '停止',
+        style: IconButton.styleFrom(
+          backgroundColor: scheme.error,
+          foregroundColor: scheme.onError,
+          shape: const CircleBorder(),
+        ),
+        icon: const Icon(Icons.stop_outlined, size: 20),
+      );
+    }
+    final enabled = !empty;
+    final disabledFill =
+        dark ? const Color(0xFF34312D) : const Color(0xFFEDEBE6);
+    final disabledInk =
+        dark ? const Color(0xFF77726A) : const Color(0xFFB4B0A7);
+    return IconButton(
+      onPressed: _send,
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+      tooltip: '发送',
+      style: IconButton.styleFrom(
+        backgroundColor: enabled ? Colors.black : disabledFill,
+        foregroundColor: enabled ? Colors.white : disabledInk,
+        disabledBackgroundColor: disabledFill,
+        disabledForegroundColor: disabledInk,
+        // 深色页面上纯黑会融进 #151412：给启用态一圈很细的亮边。
+        side: enabled && dark
+            ? BorderSide(color: Colors.white.withValues(alpha: 0.24))
+            : BorderSide.none,
+        shape: const CircleBorder(),
+      ),
+      icon: const Icon(Icons.arrow_upward_rounded, size: 21),
     );
   }
 }

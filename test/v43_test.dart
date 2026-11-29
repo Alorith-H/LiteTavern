@@ -13,10 +13,15 @@ void main() {
     await AppSettings.init();
   });
 
-  test('当前版本有登记的更新说明', () {
-    final entry = whatsNewFor(kAppVersion);
+  test('当前版本 0.50.0 不登记已撤回的界面改动说明', () {
+    expect(kAppVersion, '0.50.0');
+    expect(whatsNewFor(kAppVersion), isNull);
+  });
+
+  test('0.49.0 及更早版本仍有登记说明', () {
+    final entry = whatsNewFor('0.49.0');
     expect(entry, isNotNull);
-    expect(entry!.version, kAppVersion);
+    expect(entry!.version, '0.49.0');
     expect(entry.title, isNotEmpty);
     expect(entry.bullets, isNotEmpty);
     expect(entry.bullets.length, lessThanOrEqualTo(5));
@@ -26,14 +31,10 @@ void main() {
     expect(whatsNewFor('0.0.0-test'), isNull);
   });
 
-  test('首次启动提示一次，记下版本后不再提示', () async {
+  test('当前版本没有登记说明时不弹更新提示', () async {
     expect(AppSettings.lastSeenVersion, isNull);
-    final before = pendingWhatsNew();
-    expect(before, isNotNull);
-    expect(before!.version, kAppVersion);
-
-    await markWhatsNewSeen(kAppVersion);
-    expect(AppSettings.lastSeenVersion, kAppVersion);
+    expect(pendingWhatsNew(), isNull);
+    await markWhatsNewSeen('0.49.0');
     expect(pendingWhatsNew(), isNull);
   });
 
@@ -42,11 +43,12 @@ void main() {
     expect(AppSettings.lastSeenVersion, '0.42.0');
     await markWhatsNewSeen('');
     expect(AppSettings.lastSeenVersion, isNull);
-    expect(pendingWhatsNew(), isNotNull);
+    // 当前 0.50.0 没有登记说明，清空后也不提示。
+    expect(pendingWhatsNew(), isNull);
   });
 
   testWidgets('弹窗显示标题与要点，点「知道了」记为已读', (tester) async {
-    final entry = whatsNewFor(kAppVersion)!;
+    final entry = whatsNewFor('0.49.0')!;
     await tester.pumpWidget(
       MaterialApp(
         theme: ThemeData(useMaterial3: true, colorSchemeSeed: const Color(0xFF9C4632)),
@@ -77,7 +79,7 @@ void main() {
   });
 
   testWidgets('回看模式不写「已读过」', (tester) async {
-    final entry = whatsNewFor(kAppVersion)!;
+    final entry = whatsNewFor('0.49.0')!;
     await markWhatsNewSeen('0.42.0');
     await tester.pumpWidget(
       MaterialApp(

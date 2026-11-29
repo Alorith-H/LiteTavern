@@ -28,26 +28,6 @@ import 'create_group_screen.dart';
 import 'onboarding_screen.dart';
 import 'settings_screen.dart';
 
-/// 只作为标签的整行（例如「属性：」「属性:」）不适合当简介预览。
-final RegExp _barePreviewLabel = RegExp(r'^[^：:]{1,12}[：:]$');
-
-/// 角色卡列表里的简介预览（v0.50.0）：
-/// - 跳过空行和只有「属性：」这类标签的行；
-/// - 取第一条真正有内容的行，UI 里最多显示两行；
-/// - 描述为空时退回性格，最后才是「（暂无简介）」。
-String characterPreview(CharacterCard c) {
-  final source = c.description.trim().isNotEmpty
-      ? c.description.trim()
-      : c.personality.trim();
-  if (source.isEmpty) return '（暂无简介）';
-  for (final raw in source.split('\n')) {
-    final line = raw.trim();
-    if (line.isEmpty || _barePreviewLabel.hasMatch(line)) continue;
-    return line;
-  }
-  return '（暂无简介）';
-}
-
 /// 首页：单人角色列表 / 群聊列表（顶部分段切换）。
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -299,11 +279,17 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  /// 简介预览（按 id 缓存，避免列表滚动/搜索时每帧重复切串）。
+  /// 简介首行（按 id 缓存，避免列表滚动/搜索时每帧重复切串）
   final Map<String, String> _previewCache = {};
 
-  String _preview(CharacterCard c) =>
-      _previewCache.putIfAbsent(c.id, () => characterPreview(c));
+  String _preview(CharacterCard c) => _previewCache.putIfAbsent(c.id, () {
+        final firstLine = c.description.trim().isEmpty
+            ? (c.personality.trim().isEmpty
+                ? '（暂无简介）'
+                : c.personality.trim())
+            : c.description.trim();
+        return firstLine.split('\n').first;
+      });
 
   /// FAB / 空态按钮：底部弹窗四选
   /// "AI 创建角色卡 / 角色卡市场 / 从文件导入 / 从链接下载"。
@@ -407,14 +393,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'LiteTavern',
-          style: TextStyle(
-            fontSize: AppType.page,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 0.2,
-          ),
-        ),
+        title: const Text('LiteTavern'),
         actions: [
           IconButton(
             icon: const Icon(Icons.settings_outlined),
@@ -435,7 +414,7 @@ class _HomeScreenState extends State<HomeScreen> {
               children: [
                 // 顶部分段切换：单人 | 群聊（胶囊、hairline、滑动指示 v0.9.0）
                 _buildSegmented(),
-                // 搜索框：柔和圆角、surface 底、hairline 描边（v0.50.0）
+                // 搜索框：下划线式（无边框盒）
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: TextField(
@@ -453,28 +432,17 @@ class _HomeScreenState extends State<HomeScreen> {
                         color: scheme.onSurfaceVariant,
                       ),
                       prefixIconConstraints: const BoxConstraints(
-                        minWidth: 44,
+                        minWidth: 36,
                         minHeight: 22,
                       ),
                       isDense: true,
-                      filled: true,
-                      fillColor: scheme.surface,
+                      filled: false,
                       contentPadding:
                           const EdgeInsets.symmetric(vertical: 12),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(
-                          color: scheme.onSurface.withValues(alpha: 0.10),
-                        ),
+                      enabledBorder: UnderlineInputBorder(
+                        borderSide: BorderSide(color: scheme.outline),
                       ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
-                        borderSide: BorderSide(
-                          color: scheme.onSurface.withValues(alpha: 0.10),
-                        ),
-                      ),
-                      focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(14),
+                      focusedBorder: UnderlineInputBorder(
                         borderSide: BorderSide(
                           color: scheme.primary,
                           width: 1.4,
@@ -542,7 +510,8 @@ class _HomeScreenState extends State<HomeScreen> {
     }).toList();
   }
 
-  /// 群聊列表卡片：与角色卡同一套卡片语言，群名 w600 + 成员两行。
+  /// 群聊列表行：群名 w600 + 成员数/成员名 13sp 次要（与角色行同构），
+  /// 长按删除（确认框，级联删会话）。
   Widget _buildGroupRow(ChatGroup g, ColorScheme scheme) {
     final names = <String>[];
     for (final id in g.memberIds) {
@@ -552,56 +521,56 @@ class _HomeScreenState extends State<HomeScreen> {
     final subtitle = names.isEmpty
         ? '${g.memberIds.length} 位成员'
         : '${g.memberIds.length} 位成员 · ${names.join('、')}';
-    return _LobbyCard(
+    return InkWell(
       onTap: () => _openGroupChat(g.id),
       onLongPress: () => _deleteGroup(g),
-      child: Row(
-        children: [
-          Container(
-            width: 60,
-            height: 60,
-            decoration: BoxDecoration(
-              color: scheme.primary.withValues(alpha: 0.08),
-              border: Border.all(
-                color: scheme.primary.withValues(alpha: 0.16),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+        child: Row(
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.08),
+                border: Border.all(color: scheme.outline),
+                borderRadius: BorderRadius.circular(12),
               ),
-              borderRadius: BorderRadius.circular(14),
+              child: Icon(
+                Icons.groups_outlined,
+                size: 26,
+                color: scheme.primary,
+              ),
             ),
-            child: Icon(
-              Icons.groups_outlined,
-              size: 28,
-              color: scheme.primary,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  g.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    g.name,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w600,
+                      fontSize: AppType.body,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  subtitle,
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: AppType.caption,
-                    height: 1.45,
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: TextStyle(
+                      color: scheme.onSurfaceVariant,
+                      fontSize: AppType.caption,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -622,9 +591,10 @@ class _HomeScreenState extends State<HomeScreen> {
       key: key,
       onRefresh: _reload,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 88),
         itemCount: list.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        separatorBuilder: (_, _) =>
+            const Divider(height: 1, indent: 84, endIndent: 16),
         itemBuilder: (context, i) => _buildGroupRow(list[i], scheme),
       ),
     );
@@ -648,8 +618,7 @@ class _HomeScreenState extends State<HomeScreen> {
               '还没有群聊，选两个以上角色开一桌',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: AppType.body,
-                height: 1.5,
+                fontSize: 14,
                 color: scheme.onSurfaceVariant,
               ),
             ),
@@ -679,23 +648,62 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       );
     }
-    // 角色卡大厅：surface 卡片 + hairline 边界，头像 60、名字 16 w600，
-    // 简介最多两行；卡片之间留 8px，不再用分隔线。
+    // 角色行：56dp 圆角方形头像（圆角 12）+ 名字 15sp w600 + 一行简介
+    // 13sp 次要色；行间 hairline divider 左缩进 84 对齐文字。
     return RefreshIndicator(
       key: key,
       onRefresh: _reload,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 88),
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 88),
         itemCount: list.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 8),
+        separatorBuilder: (_, _) =>
+            const Divider(height: 1, indent: 84, endIndent: 16),
         itemBuilder: (context, i) {
           final c = list[i];
-          return HomeCharacterCard(
-            key: ValueKey('home-character-card-${c.id}'),
-            card: c,
-            preview: _preview(c),
+          return InkWell(
             onTap: () => _openChat(c),
             onLongPress: () => _showActions(c),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+              child: Row(
+                children: [
+                  CharacterAvatar(
+                    id: c.id,
+                    name: c.name,
+                    size: 56,
+                    square: true,
+                    radius: 12,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          c.name,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: AppType.body,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          _preview(c),
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: AppType.caption,
+                          ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
           );
         },
       ),
@@ -721,8 +729,7 @@ class _HomeScreenState extends State<HomeScreen> {
               '还没有角色。点右下角「导入角色卡」，挑一张就能开始。',
               textAlign: TextAlign.center,
               style: TextStyle(
-                fontSize: AppType.body,
-                height: 1.5,
+                fontSize: 14,
                 color: scheme.onSurfaceVariant,
               ),
             ),
@@ -743,108 +750,6 @@ class _HomeScreenState extends State<HomeScreen> {
               label: const Text('看看新手引导'),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 首页角色卡：头像 + 名字 + 最多两行简介，整张卡可点按 / 长按。
-class HomeCharacterCard extends StatelessWidget {
-  const HomeCharacterCard({
-    super.key,
-    required this.card,
-    required this.preview,
-    this.onTap,
-    this.onLongPress,
-  });
-
-  final CharacterCard card;
-  final String preview;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return _LobbyCard(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: Row(
-        children: [
-          CharacterAvatar(
-            id: card.id,
-            name: card.name,
-            size: 60,
-            square: true,
-            radius: 14,
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  card.name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 16,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  preview,
-                  style: TextStyle(
-                    color: scheme.onSurfaceVariant,
-                    fontSize: AppType.caption,
-                    height: 1.45,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// 首页列表的统一卡片外壳：surface 底、细边界、圆角 15、无阴影。
-class _LobbyCard extends StatelessWidget {
-  const _LobbyCard({
-    required this.child,
-    this.onTap,
-    this.onLongPress,
-  });
-
-  final Widget child;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final radius = BorderRadius.circular(15);
-    final borderAlpha = scheme.brightness == Brightness.dark ? 0.16 : 0.10;
-    return Material(
-      color: scheme.surface,
-      shape: RoundedRectangleBorder(
-        borderRadius: radius,
-        side: BorderSide(
-          color: scheme.onSurface.withValues(alpha: borderAlpha),
-        ),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-          child: child,
         ),
       ),
     );

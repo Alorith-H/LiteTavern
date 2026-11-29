@@ -29,6 +29,7 @@ String _releaseJson({
   bool prerelease = false,
   List<Map<String, Object>>? assets,
   String body = '更新说明',
+  String publishedAt = '2026-11-27T09:00:00Z',
 }) {
   return jsonEncode({
     'tag_name': tag,
@@ -36,7 +37,7 @@ String _releaseJson({
     'prerelease': prerelease,
     'body': body,
     'html_url': 'https://github.com/Alorith-H/LiteTavern/releases/tag/$tag',
-    'published_at': '2026-11-27T09:00:00Z',
+    'published_at': publishedAt,
     'assets': assets ??
         [
           {
@@ -48,6 +49,9 @@ String _releaseJson({
   });
 }
 
+/// 把多个 Release JSON 拼成 `/releases` 返回的数组。
+String _releasesJson(List<String> releases) => '[${releases.join(',')}]';
+
 /// 只查版本、不下载的假服务。
 class _FakeUpdateService extends UpdateService {
   _FakeUpdateService({this.info, this.error});
@@ -56,7 +60,10 @@ class _FakeUpdateService extends UpdateService {
   final String? error;
 
   @override
-  Future<UpdateInfo?> checkForUpdate({String currentVersion = '0.0.0'}) async {
+  Future<UpdateInfo?> checkForUpdate({
+    String currentVersion = '0.0.0',
+    bool? includeDevChannel,
+  }) async {
     if (error != null) throw UpdateCheckException(error!);
     return info;
   }
@@ -77,6 +84,20 @@ void main() {
       expect(compareVersions('0.22.0', '0.23.0'), lessThan(0));
       expect(compareVersions('0.23.0-beta', '0.23.0'), 0);
       expect(compareVersions(' v1.2.3 ', '1.2.2'), greaterThan(0));
+    });
+
+    test('dev 渠道第四段：0.50.0.x 递增，0.50.1 高于任何 0.50.0.x', () {
+      expect(compareVersions('0.50.0.1', '0.50.0'), greaterThan(0));
+      expect(compareVersions('0.50.0.2', '0.50.0.1'), greaterThan(0));
+      expect(compareVersions('0.50.1', '0.50.0.1'), greaterThan(0));
+      expect(compareVersions('0.50.1', '0.50.0.99'), greaterThan(0));
+      expect(compareVersions('v0.50.0.1', '0.50.0.1'), 0);
+    });
+
+    test('dev 渠道后缀仍只比较前导数字', () {
+      expect(compareVersions('0.50.0-dev', '0.50.0'), 0);
+      expect(compareVersions('0.50.0-beta', '0.50.0'), 0);
+      expect(compareVersions('0.50.0.1-dev', '0.50.0.1'), 0);
     });
   });
 
@@ -180,6 +201,247 @@ void main() {
     });
   });
 
+  group('UpdateService.checkForUpdate（dev 渠道）', () {
+    test('默认关闭：只请求 /releases/latest，不请求列表', () async {
+      final requested = <Uri>[];
+      final client = MockClient((request) async {
+        requested.add(request.url);
+        return http.Response.bytes(utf8.encode(_releaseJson()), 200);
+      });
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(currentVersion: '0.22.0');
+      expect(info!.version, '0.23.0');
+      expect(requested, hasLength(1));
+      expect(
+        requested.single.path,
+        '/repos/Alorith-H/LiteTavern/releases/latest',
+      );
+      expect(requested.single.queryParameters, isEmpty);
+      service.dispose();
+    });
+
+    test('显式 false：仍只请求 latest', () async {
+      final requested = <Uri>[];
+      final client = MockClient((request) async {
+        requested.add(request.url);
+        return http.Response.bytes(utf8.encode(_releaseJson()), 200);
+      });
+      final service = UpdateService(client: client);
+      await service.checkForUpdate(
+        currentVersion: '0.22.0',
+        includeDevChannel: false,
+      );
+      expect(
+        requested.single.path,
+        '/repos/Alorith-H/LiteTavern/releases/latest',
+      );
+      service.dispose();
+    });
+
+    test('ON：选择带 APK 的预发布 v0.50.0.1（请求列表 + per_page=30）', () async {
+      final requested = <Uri>[];
+      final client = MockClient((request) async {
+        requested.add(request.url);
+        return http.Response.bytes(
+          utf8.encode(_releasesJson([
+            _releaseJson(tag: 'v0.50.0'),
+            _releaseJson(tag: 'v0.50.0.1', prerelease: true),
+          ])),
+          200,
+        );
+      });
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info!.version, '0.50.0.1');
+      expect(
+        requested.single.path,
+        '/repos/Alorith-H/LiteTavern/releases',
+      );
+      expect(requested.single.queryParameters['per_page'], '30');
+      service.dispose();
+    });
+
+    test('设置打开后不传参数也自动走列表（现有调用点无需改签名）', () async {
+      AppSettings.updateFromDevChannel = true;
+      final requested = <Uri>[];
+      final client = MockClient((request) async {
+        requested.add(request.url);
+        return http.Response.bytes(
+          utf8.encode(_releasesJson([
+            _releaseJson(tag: 'v0.50.0.1', prerelease: true),
+          ])),
+          200,
+        );
+      });
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(currentVersion: '0.50.0');
+      expect(info!.version, '0.50.0.1');
+      expect(
+        requested.single.path,
+        '/repos/Alorith-H/LiteTavern/releases',
+      );
+      service.dispose();
+    });
+
+    test('ON：更旧或同版本的预发布不会被选中', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.49.0', prerelease: true),
+              _releaseJson(tag: 'v0.50.0', prerelease: true),
+              _releaseJson(tag: 'v0.50.0-beta', prerelease: true),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info, isNull);
+      service.dispose();
+    });
+
+    test('ON：同时有正式版和预发布时，选更高的正式版', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.50.0.1', prerelease: true),
+              _releaseJson(tag: 'v0.50.1'),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info!.version, '0.50.1');
+      service.dispose();
+    });
+
+    test('ON：同版本时优先非预发布', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(
+                tag: 'v0.50.1',
+                prerelease: true,
+                publishedAt: '2026-11-28T09:00:00Z',
+                assets: [
+                  {
+                    'name': 'app-release.apk',
+                    'size': 1,
+                    'browser_download_url': 'https://github.com/x/pre.apk',
+                  },
+                ],
+              ),
+              _releaseJson(
+                tag: 'v0.50.1',
+                publishedAt: '2026-11-27T09:00:00Z',
+                assets: [
+                  {
+                    'name': 'app-release.apk',
+                    'size': 2,
+                    'browser_download_url': 'https://github.com/x/stable.apk',
+                  },
+                ],
+              ),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info!.version, '0.50.1');
+      expect(info.apkUrl, 'https://github.com/x/stable.apk');
+      service.dispose();
+    });
+
+    test('ON：跳过草稿；只有草稿更新时返回 null', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.51.0', draft: true),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info, isNull);
+      service.dispose();
+    });
+
+    test('ON：草稿不参与，仍选下一个非草稿新版', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.51.0', draft: true),
+              _releaseJson(tag: 'v0.50.0.1', prerelease: true),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info!.version, '0.50.0.1');
+      service.dispose();
+    });
+
+    test('ON：有带 APK 的候选时，不选没 APK 的更高版本', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.50.2', assets: []),
+              _releaseJson(tag: 'v0.50.0.1', prerelease: true),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info!.version, '0.50.0.1');
+      service.dispose();
+    });
+
+    test('ON：只有更新但不含 APK 的版本时返回 null', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releasesJson([
+              _releaseJson(tag: 'v0.50.2', assets: []),
+              _releaseJson(tag: 'v0.50.1', prerelease: true, assets: []),
+            ])),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: true,
+      );
+      expect(info, isNull);
+      service.dispose();
+    });
+
+    test('ON：只有单个预发布 JSON 的 latest 行为不受影响', () async {
+      final client = MockClient((_) async => http.Response.bytes(
+            utf8.encode(_releaseJson(tag: 'v0.50.0.1', prerelease: true)),
+            200,
+          ));
+      final service = UpdateService(client: client);
+      final info = await service.checkForUpdate(
+        currentVersion: '0.50.0',
+        includeDevChannel: false,
+      );
+      expect(info, isNull);
+      service.dispose();
+    });
+  });
+
   group('UpdateService.downloadApk（下载）', () {
     final dir = Directory.systemTemp.createTempSync('lt_update_test_');
     tearDown(() {
@@ -258,6 +520,17 @@ void main() {
 
       AppSettings.skippedUpdateVersion = '  ';
       expect(AppSettings.skippedUpdateVersion, '');
+    });
+
+    test('dev 渠道默认关闭；写入后能读回；无键重新初始化仍关闭', () async {
+      expect(AppSettings.updateFromDevChannel, isFalse);
+
+      AppSettings.updateFromDevChannel = true;
+      expect(AppSettings.updateFromDevChannel, isTrue);
+
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      await AppSettings.init();
+      expect(AppSettings.updateFromDevChannel, isFalse);
     });
   });
 

@@ -45,6 +45,14 @@ class UpdateInfo {
   String get apkSizeLabel => formatBytes(apkSize);
 }
 
+/// 比较用的候选 Release（保留 `prerelease` 标记，便于同版本时优先正式版）。
+class _ReleaseCandidate {
+  const _ReleaseCandidate({required this.info, required this.prerelease});
+
+  final UpdateInfo info;
+  final bool prerelease;
+}
+
 /// 检查更新失败。
 class UpdateCheckException implements Exception {
   const UpdateCheckException(this.message);
@@ -74,6 +82,10 @@ String normalizeVersion(String raw) =>
     raw.trim().replaceFirst(RegExp(r'^[vV]'), '').trim();
 
 /// 把版本号解析成数字段（非数字部分忽略，最多 4 段）。
+///
+/// dev 渠道用第四段递增（`0.50.0.1`、`0.50.0.2`…），第四段同样参与比较，
+/// 缺少的段按 0 补齐；后缀只取每个点分段的前导数字，
+/// 所以 `0.50.0-beta` 仍等于 `0.50.0`。
 List<int> _versionNumbers(String raw) {
   final normalized = normalizeVersion(raw);
   final parts = normalized.split('.');
@@ -128,7 +140,7 @@ class DownloadSource {
   String toString() => '$label（$url）';
 }
 
-/// 检查更新：读 GitHub Releases 的 latest，比较版本、取 APK 附件。
+/// 检查更新：读 GitHub Releases 的 latest（或 dev 渠道的列表），比较版本、取 APK 附件。
 ///
 /// 纯本机逻辑，不引入新依赖；网络失败抛 [UpdateCheckException]（中文文案）。
 class UpdateService {
@@ -196,12 +208,35 @@ class UpdateService {
   Uri get latestReleaseUri =>
       Uri.parse('https://api.github.com/repos/$repo/releases/latest');
 
+  /// dev 渠道的列表地址：最多 30 个 Release，含预发布（草稿解析时跳过）。
+  Uri get releasesUri =>
+      Uri.parse('https://api.github.com/repos/$repo/releases?per_page=30');
+
   /// 有新版返回 [UpdateInfo]，已是最新返回 null。
-  Future<UpdateInfo?> checkForUpdate({String currentVersion = kAppVersion}) async {
+  ///
+  /// [includeDevChannel] 为 null 时读取 [AppSettings.updateFromDevChannel]；
+  /// 设置尚未初始化则按关闭处理（`null → false`）。
+  /// 关闭时与旧行为完全一致：只 GET `/releases/latest`，预发布一律不选。
+  /// 打开时 GET `/releases?per_page=30`，允许预发布并从中挑最高的新版本。
+  Future<UpdateInfo?> checkForUpdate({
+    String currentVersion = kAppVersion,
+    bool? includeDevChannel,
+  }) async {
+    final devChannel = includeDevChannel ??
+        (AppSettings.initialized ? AppSettings.updateFromDevChannel : false);
+    final response = await _get(devChannel ? releasesUri : latestReleaseUri);
+    if (devChannel) {
+      return _parseReleases(response.body, currentVersion: currentVersion);
+    }
+    return parseRelease(response.body, currentVersion: currentVersion);
+  }
+
+  /// 发请求并做统一的状态码 / 超时 / 网络错误映射。
+  Future<http.Response> _get(Uri uri) async {
     http.Response response;
     try {
       response = await _client.get(
-        latestReleaseUri,
+        uri,
         headers: const {
           'Accept': 'application/vnd.github+json',
           'User-Agent': 'LiteTavern',
@@ -224,26 +259,92 @@ class UpdateService {
     if (response.statusCode != 200) {
       throw UpdateCheckException('检查更新失败（HTTP ${response.statusCode}）');
     }
-    return parseRelease(response.body, currentVersion: currentVersion);
+    return response;
   }
 
   /// 解析 `/releases/latest` 的 JSON。纯函数，便于单测。
+  ///
+  /// 默认拒绝草稿和预发布；[allowPrerelease] 仅供 dev 渠道解析单个 Release 时使用。
   static UpdateInfo? parseRelease(
     String body, {
     required String currentVersion,
+    bool allowPrerelease = false,
   }) {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(body);
-    } on FormatException {
-      throw const UpdateCheckException('更新信息格式不对，稍后再试');
-    }
+    final decoded = _decodeJson(body);
     if (decoded is! Map) {
       throw const UpdateCheckException('更新信息格式不对，稍后再试');
     }
-    final json = decoded.cast<String, Object?>();
+    return _updateInfoFrom(
+      decoded.cast<String, Object?>(),
+      currentVersion: currentVersion,
+      allowPrerelease: allowPrerelease,
+    );
+  }
 
-    if (json['draft'] == true || json['prerelease'] == true) return null;
+  /// 解析 `/releases?per_page=30` 的 JSON 数组，挑出最合适的新版本。
+  ///
+  /// 规则：跳过草稿；允许预发布；只留比当前新的版本；只在带 APK 的候选里挑，
+  /// 一个带 APK 的候选都没有时返回 null；版本最高者优先，同版本非预发布优先，
+  /// 再按发布时间较新者优先。
+  static UpdateInfo? _parseReleases(
+    String body, {
+    required String currentVersion,
+  }) {
+    final decoded = _decodeJson(body);
+    if (decoded is! List) {
+      throw const UpdateCheckException('更新信息格式不对，稍后再试');
+    }
+
+    final candidates = <_ReleaseCandidate>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final json = item.cast<String, Object?>();
+      if (json['draft'] == true) continue;
+      final info = _updateInfoFrom(
+        json,
+        currentVersion: currentVersion,
+        allowPrerelease: true,
+      );
+      if (info == null) continue;
+      candidates.add(_ReleaseCandidate(
+        info: info,
+        prerelease: json['prerelease'] == true,
+      ));
+    }
+    if (candidates.isEmpty) return null;
+
+    final withApk = candidates.where((c) => c.info.hasApk).toList();
+    if (withApk.isEmpty) return null;
+    withApk.sort((a, b) {
+      final byVersion = compareVersions(a.info.version, b.info.version);
+      if (byVersion != 0) return byVersion;
+      if (a.prerelease != b.prerelease) return a.prerelease ? -1 : 1;
+      final at = a.info.publishedAt;
+      final bt = b.info.publishedAt;
+      if (at == null && bt == null) return 0;
+      if (at == null) return -1;
+      if (bt == null) return 1;
+      return at.compareTo(bt);
+    });
+    return withApk.last.info;
+  }
+
+  static Object? _decodeJson(String body) {
+    try {
+      return jsonDecode(body);
+    } on FormatException {
+      throw const UpdateCheckException('更新信息格式不对，稍后再试');
+    }
+  }
+
+  /// 一个 Release JSON → [UpdateInfo]；草稿、预发布（不允许时）或非新版返回 null。
+  static UpdateInfo? _updateInfoFrom(
+    Map<String, Object?> json, {
+    required String currentVersion,
+    required bool allowPrerelease,
+  }) {
+    if (json['draft'] == true) return null;
+    if (json['prerelease'] == true && !allowPrerelease) return null;
 
     final tag = (json['tag_name'] as String?)?.trim() ?? '';
     if (tag.isEmpty) return null;

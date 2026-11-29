@@ -19,9 +19,6 @@ abstract final class AppType {
   /// 正文 / 消息文本
   static const double body = 15;
 
-  /// 对话正文行高（v0.50.0）：中文长段落留出呼吸，读起来不挤。
-  static const double chatHeight = 1.7;
-
   /// 说明 / 次要文字
   static const double caption = 13;
 

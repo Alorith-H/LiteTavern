@@ -1348,6 +1348,16 @@ class AppSettings {
   static set autoCheckUpdates(bool v) => _sp.setBool(_kAutoCheckUpdates, v);
   static const _kAutoCheckUpdates = 'auto_check_updates';
 
+  /// 从 dev 渠道更新（预发布 Release）：默认**关**。
+  ///
+  /// 未存过值时按关闭处理（`null → false`），不迁移、不推断为开；
+  /// 打开后检查更新会多看 GitHub 的 prerelease。
+  static bool get updateFromDevChannel =>
+      _sp.getBool(_kUpdateFromDevChannel) ?? false;
+  static set updateFromDevChannel(bool v) =>
+      _sp.setBool(_kUpdateFromDevChannel, v);
+  static const _kUpdateFromDevChannel = 'update_from_dev_channel';
+
   /// 上次检查更新的时间（毫秒）；0 = 从未检查。
   static int get lastUpdateCheckMs => _sp.getInt(_kLastUpdateCheck) ?? 0;
   static set lastUpdateCheckMs(int v) => _sp.setInt(_kLastUpdateCheck, v);
@@ -1676,15 +1686,6 @@ class AppSettings {
   /// 消息时间戳显示开关，默认关
   static bool get showTimestamps => _sp.getBool(_kShowTimestamps) ?? false;
   static set showTimestamps(bool v) => _sp.setBool(_kShowTimestamps, v);
-
-  static const _kShowMessageUsage = 'show_message_usage';
-
-  /// 角色回复下方的用量 / 模型名开关（v0.50.0），默认关。
-  /// 关掉后仍可在长按消息的「这条的用量」里查看与复制。
-  static bool get showMessageUsage =>
-      _sp.getBool(_kShowMessageUsage) ?? false;
-  static set showMessageUsage(bool v) =>
-      _sp.setBool(_kShowMessageUsage, v);
 
   static const _kChatLayout = 'chat_layout';
 

@@ -1,0 +1,180 @@
+# Dev-channel prerelease (this branch only until pushed).
+#
+# Fires only on push to the `dev` branch — not `main`, not feature branches,
+# and there is no workflow_dispatch. It never updates GitHub's Latest release
+# and never edits an already-published stable tag such as v0.50.0.
+#
+# Signing uses GitHub Actions secrets by name only. This repo has no documented
+# CI signing path and must not receive key.properties or keystore bytes in the
+# workflow file. Configure these repository secrets before the first run:
+#   ANDROID_KEYSTORE_BASE64  — base64 of the release keystore
+#   ANDROID_STORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+# GITHUB_TOKEN (automatic) is used only to create the prerelease.
+
+name: Dev channel prerelease
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: write
+
+jobs:
+  build-prerelease:
+    if: github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --tags --force origin || true
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.6"
+          cache: true
+
+      - name: Compute next 4th-segment version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(awk '/^version:/{print $2; exit}' pubspec.yaml)"
+          if [[ -z "$raw" ]]; then
+            echo "Could not read version from pubspec.yaml" >&2
+            exit 1
+          fi
+          name="${raw%%+*}"
+          code="${raw##*+}"
+          if [[ ! "$code" =~ ^[0-9]+$ ]]; then
+            echo "pubspec build number is missing or not an integer: $raw" >&2
+            exit 1
+          fi
+          # Current 3-part version (0.50.0.x builds still belong to 0.50.0).
+          base="$(printf '%s\n' "$name" | awk -F. '{print $1"."$2"."$3}')"
+          if [[ ! "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not parse a 3-part base version from $name" >&2
+            exit 1
+          fi
+          max=0
+          prefix="v${base}."
+          while IFS= read -r tag; do
+            [[ -z "$tag" ]] && continue
+            n="${tag#"$prefix"}"
+            if [[ "$n" =~ ^[0-9]+$ ]] && (( n > max )); then
+              max=$n
+            fi
+          done < <(git tag -l "v${base}.*")
+          next=$((max + 1))
+          devver="${base}.${next}"
+          newcode=$((code + next))
+          {
+            echo "base=${base}"
+            echo "version=${devver}"
+            echo "tag=v${devver}"
+            echo "version_code=${newcode}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Next dev version: v${devver} (versionCode ${newcode})"
+
+      - name: Guard against clobbering a published stable tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.ver.outputs.tag }}"
+          if [[ "$tag" == "v${{ steps.ver.outputs.base }}" ]]; then
+            echo "Refusing to create or move the stable tag $tag" >&2
+            exit 1
+          fi
+          if git show-ref --tags --verify --quiet "refs/tags/v${{ steps.ver.outputs.base }}"; then
+            # Do not delete, retag, or edit the published 3-part release.
+            echo "Published stable tag v${{ steps.ver.outputs.base }} will be left untouched."
+          fi
+          if git show-ref --tags --verify --quiet "refs/tags/${tag}"; then
+            echo "Tag ${tag} already exists; aborting so we do not overwrite it." >&2
+            exit 1
+          fi
+
+      - name: Write signing files from secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_STORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEY_PASSWORD}" ]]; then
+            echo "Missing Android signing secrets. Set ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD on this repository." >&2
+            exit 1
+          fi
+          mkdir -p android/app
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/litetavern-release.keystore
+          umask 077
+          {
+            printf 'storePassword=%s\n' "${ANDROID_STORE_PASSWORD}"
+            printf 'keyPassword=%s\n' "${ANDROID_KEY_PASSWORD}"
+            printf 'keyAlias=%s\n' "${ANDROID_KEY_ALIAS}"
+            printf 'storeFile=app/litetavern-release.keystore\n'
+          } > android/key.properties
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build signed release APK
+        run: >
+          flutter build apk --release
+          --build-name=${{ steps.ver.outputs.version }}
+          --build-number=${{ steps.ver.outputs.version_code }}
+
+      - name: Stage APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="build/app/outputs/flutter-apk/app-release.apk"
+          if [[ ! -f "$src" ]]; then
+            echo "APK not found at $src" >&2
+            exit 1
+          fi
+          mkdir -p dist-dev
+          cp "$src" "dist-dev/LiteTavern-${{ steps.ver.outputs.version }}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteTavern-${{ steps.ver.outputs.version }}
+          path: dist-dev/LiteTavern-${{ steps.ver.outputs.version }}.apk
+          if-no-files-found: error
+
+      - name: Create GitHub prerelease
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.ver.outputs.tag }}"
+          version="${{ steps.ver.outputs.version }}"
+          notes="dev 渠道预发布 v${version}，不是正式版。在应用设置里打开「从 dev 渠道更新」后才会检查到这一版。不会替换 GitHub 上的 Latest 正式版。"
+          # --prerelease and --latest=false: never mark this as Latest, never
+          # touch a published stable release such as v0.50.0.
+          gh release create "$tag" \
+            --prerelease \
+            --latest=false \
+            --title "v${version} (dev 渠道)" \
+            --notes "$notes" \
+            "dist-dev/LiteTavern-${version}.apk"

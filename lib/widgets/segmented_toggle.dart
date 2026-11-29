@@ -33,9 +33,7 @@ class SegmentedToggle extends StatelessWidget {
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: scheme.onSurface.withValues(alpha: 0.10),
-        ),
+        border: Border.all(color: scheme.outline),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -55,12 +53,8 @@ class SegmentedToggle extends StatelessWidget {
                 bottom: 0,
                 child: Container(
                   decoration: BoxDecoration(
-                    // v0.50.0：选中胶囊更清楚，但仍是主题色的淡填充。
-                    color: scheme.primary.withValues(alpha: 0.18),
+                    color: scheme.primary.withValues(alpha: 0.10),
                     borderRadius: BorderRadius.circular(17),
-                    border: Border.all(
-                      color: scheme.primary.withValues(alpha: 0.16),
-                    ),
                   ),
                 ),
               ),

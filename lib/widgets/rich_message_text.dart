@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../services/external_links.dart';
 import '../services/rich_text.dart';
-import 'common.dart';
 
 /// 把 [parseRichText] 的结果排成对话气泡里的样子（v0.47.0）。
 ///
@@ -28,24 +27,18 @@ class RichMessageText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    // 正文行高统一走 AppType；调用方没指定时也保持在 1.7。
-    final baseStyle = style.height == null
-        ? style.copyWith(height: AppType.chatHeight)
-        : style;
     final blocks = parseRichText(text);
     if (blocks.isEmpty) return const SizedBox.shrink();
 
     final children = <Widget>[];
     for (var i = 0; i < blocks.length; i++) {
-      // v0.50.0：段落之间留 10px，长回复不再挤成一整块。
-      if (i > 0) children.add(const SizedBox(height: 10));
+      if (i > 0) children.add(const SizedBox(height: 6));
       final block = blocks[i];
       final isLast = i == blocks.length - 1;
       children.add(_buildBlock(
         context,
         scheme,
         block,
-        baseStyle,
         withCaret: showCaret && isLast,
       ));
     }
@@ -60,10 +53,10 @@ class RichMessageText extends StatelessWidget {
   Widget _buildBlock(
     BuildContext context,
     ColorScheme scheme,
-    RichBlock block,
-    TextStyle base, {
+    RichBlock block, {
     bool withCaret = false,
   }) {
+    final base = style;
     switch (block.type) {
       case RichBlockType.heading:
         final scale = switch (block.level) {
@@ -251,16 +244,8 @@ class RichMessageText extends StatelessWidget {
           ? TextDecoration.lineThrough
           : (span.url != null ? TextDecoration.underline : null),
     );
-    if (span.dialogue) {
-      // v0.50.0：台词 = 主题色 + 稍重字重，和旁白/动作分出层级；
-      // 斜体动作色不得反过来盖掉台词色。
-      style = style.copyWith(
-        color: scheme.primary,
-        fontWeight: span.bold ? FontWeight.w600 : FontWeight.w500,
-      );
-    } else if (span.italic) {
-      style = style.copyWith(color: scheme.onSurfaceVariant);
-    }
+    if (span.dialogue) style = style.copyWith(color: scheme.primary);
+    if (span.italic) style = style.copyWith(color: scheme.onSurfaceVariant);
     if (span.code) {
       style = style.copyWith(
         fontFamily: 'monospace',

@@ -13,9 +13,9 @@ import 'services/storage.dart';
 // v0.5.0「克制编辑风」色板：排版驱动、去卡片堆砌、细线分隔。
 // 所有页面共用这套精确值，不放任 M3 默认派生色（薰衣草等）。
 
-/// 默认主题色 seed：赤陶酒红（编辑风、呼应酒馆）。
+/// 默认主题色 seed：紫色，与 AppSettings.kDefaultThemeSeed 保持一致。
 /// 仅在用户从未设置过主题色时生效，已有选择保留在 prefs。
-const Color kDefaultSeed = Color(0xFF9C4632);
+const Color kDefaultSeed = Color(0xFF9C27B0);
 
 /// 浅色色板
 const Color kLightBackground = Color(0xFFFAF9F6); // 暖纸白

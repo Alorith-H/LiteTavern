@@ -17,17 +17,6 @@ class WhatsNewEntry {
 /// 最近几次更新的说明。只保留用户能感知的变化，不写内部实现。
 const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
-    version: '0.50.0',
-    title: '对话和首页更好看了',
-    bullets: <String>[
-      '对话行距更松，段落之间留出了呼吸；角色回复像一张安静的纸卡。',
-      '「」里的台词更醒目，*动作* 仍是次要色斜体，旁白保持正文色。',
-      '每条回复下面的 token 和模型名默认收起；想看得去「设置 → 外观与显示」打开「显示用量信息」。长按消息也能查看和复制。',
-      '上下文占用条更安静了，占用低时不显示百分比，点一下照样能看明细。',
-      '首页的角色和群聊排成卡片，简介能看到两行，找角色更省力。',
-    ],
-  ),
-  WhatsNewEntry(
     version: '0.49.0',
     title: '语音、记忆、搜索和图片',
     bullets: <String>[

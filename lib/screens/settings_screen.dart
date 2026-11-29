@@ -90,7 +90,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late double _chatFontSize;
   late int _historyLimit;
   late bool _showTimestamps;
-  late bool _showMessageUsage;
   late bool _showQuickReplies;
   late int _autoContinue;
   late bool _autoSummarize;
@@ -98,6 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late AssistMode _assistMode;
   late bool _showNsfw;
   late bool _autoCheckUpdates;
+  late bool _updateFromDevChannel;
 
   /// 隐藏入口（v0.44.2）：帮助与关于里连点版本号 5 下解锁内容开关。
   final TapUnlock _unlockGate = TapUnlock();
@@ -142,7 +142,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _chatFontSize = AppSettings.chatFontSize;
     _historyLimit = AppSettings.contextHistoryLimit;
     _showTimestamps = AppSettings.showTimestamps;
-    _showMessageUsage = AppSettings.showMessageUsage;
     _showQuickReplies = AppSettings.showQuickReplies;
     _autoContinue = AppSettings.autoContinueCount;
     _autoSummarize = AppSettings.autoSummarize;
@@ -150,6 +149,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _assistMode = AppSettings.assistMode;
     _showNsfw = AppSettings.showNsfw;
     _autoCheckUpdates = AppSettings.autoCheckUpdates;
+    _updateFromDevChannel = AppSettings.updateFromDevChannel;
     _seed = AppSettings.themeSeed;
     _hexCtrl = TextEditingController(text: _seedToHex(_seed));
     _loadWorldBooks();
@@ -1341,16 +1341,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       const Divider(height: 1),
       _switchRow(
-        title: '显示用量信息',
-        subtitle: '在角色回复下方显示输入 / 输出 token 和模型名。关掉后可在长按消息里查看。',
-        value: _showMessageUsage,
-        onChanged: (v) {
-          setState(() => _showMessageUsage = v);
-          AppSettings.showMessageUsage = v;
-        },
-      ),
-      const Divider(height: 1),
-      _switchRow(
         title: '富文本渲染',
         subtitle: '把 *动作*、「台词」、列表和代码块排开；关掉就按纯文本显示',
         value: AppSettings.richTextEnabled,
@@ -1542,6 +1532,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onChanged: (v) {
           setState(() => _autoCheckUpdates = v);
           AppSettings.autoCheckUpdates = v;
+        },
+      ),
+      const Divider(height: 1),
+      _switchRow(
+        title: '从 dev 渠道更新',
+        subtitle: '关闭时只看 GitHub 正式版（Latest）；打开后也会看预发布 Release 里带 APK 的更新。',
+        value: _updateFromDevChannel,
+        onChanged: (v) {
+          setState(() => _updateFromDevChannel = v);
+          AppSettings.updateFromDevChannel = v;
         },
       ),
       if (AppSettings.skippedUpdateVersion.isNotEmpty) ...[
