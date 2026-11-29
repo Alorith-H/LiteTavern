@@ -1,3 +1,11 @@
+## 本轮 v0.49.0 —— 语音输入、长期记忆、联网搜索、相册图片
+
+- 语音：`SpeechBridge.kt` 走系统 SpeechRecognizer，Dart 侧 `ChannelSpeechInput`。中文听写直接接在已输入文字后面。
+- 长期记忆：跟角色 / 群走，文件在 `characters/<id>/memory.json` 或 `groups/<id>/memory.json`，备份会带走。聊天菜单「长期记忆」可增删改，也可让模型从最近对话抽。摘要时默认再记一次。摘要本身不变，仍只压缩当前这段。
+- 联网搜索：默认关。设置里填博查、Tavily 或自定义地址和 Key。`deepseek-flash` 这类支持工具调用的模型可以在这一轮请求 `web_search`，应用去查并把结果当 tool 消息送回。接口拒绝工具就退回普通对话。
+- 图片：相册选 JPEG/PNG/GIF/WebP，最大 2MB，存在 `conversations/images/`。自动模式下 deepseek-flash / deepseek-chat 会看图，GLM、Kimi、MiMo 文字预设只显示不发送。设置可改成总是或从不。没有做图像生成。
+- 版本 `0.49.0+58`。测试 `test/v49_test.dart`。
+
 ## 本轮 v0.48.0 —— 加密备份、恢复前快照、消息回收站、按模型统计、忽略更新版本
 
 - **加密备份**：`lib/services/backup_crypto.dart` 用 PBKDF2-HMAC-SHA256（默认 12 万次）+ AES-GCM 把原来的 zip 套进 `LTB1` 信封。不设密码时文件仍是普通 zip。`parseBackup` 遇到加密包会提示输入密码；`openBackup` 对旧 zip 忽略密码。密码错或被改过都会失败。导出对话框默认打开加密，可以关掉。

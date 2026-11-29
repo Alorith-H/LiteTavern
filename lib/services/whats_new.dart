@@ -17,6 +17,16 @@ class WhatsNewEntry {
 /// 最近几次更新的说明。只保留用户能感知的变化，不写内部实现。
 const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
+    version: '0.49.0',
+    title: '语音、记忆、搜索和图片',
+    bullets: <String>[
+      '输入栏可以语音输入，用的是手机自己的语音识别。',
+      '长期记忆跟角色走。在聊天菜单里打开，能看、能改。摘要仍然只压缩当前这段对话。',
+      '设置里可以打开联网搜索。模型不会自己上网，它要查的时候由应用去查。',
+      '可以从相册发图片。deepseek-flash 能看到图；文字模型默认只显示、不发送。',
+    ],
+  ),
+  WhatsNewEntry(
     version: '0.48.0',
     title: '备份、回收站和统计',
     bullets: <String>[

@@ -18,6 +18,7 @@ Map<String, dynamic> buildChatRequestBody({
   int maxTokens = 0,
   bool includeUsage = false,
   SamplingParams sampling = const SamplingParams(),
+  List<Map<String, dynamic>>? tools,
 }) =>
     {
       'model': model,
@@ -28,6 +29,10 @@ Map<String, dynamic> buildChatRequestBody({
       if (maxTokens > 0) 'max_tokens': maxTokens,
       if (stream && includeUsage)
         'stream_options': {'include_usage': true},
+      if (tools != null && tools.isNotEmpty) ...{
+        'tools': tools,
+        'tool_choice': 'auto',
+      },
       ...sampling.toBodyFields(),
     };
 

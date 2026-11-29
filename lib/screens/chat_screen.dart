@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../models/chat_group.dart';
+import '../models/chat_image.dart';
 import '../models/chat_message.dart';
 import '../models/character_card.dart';
 import '../models/world_info.dart';
@@ -12,6 +15,7 @@ import '../services/api_client.dart';
 import '../services/authors_note.dart';
 import '../services/bookmarks.dart';
 import '../services/chat_export.dart';
+import '../services/chat_images.dart';
 import '../services/chat_export_files.dart';
 import '../services/chat_gen_settings.dart';
 import '../services/chat_index_cache.dart';
@@ -23,8 +27,11 @@ import '../services/file_pick.dart';
 import '../services/context_usage.dart';
 import '../services/hit_stats.dart';
 import '../services/impersonate.dart';
+import '../services/long_memory.dart';
 import '../services/macros.dart';
 import '../services/message_trash.dart';
+import '../services/speech_input.dart';
+import '../services/web_search.dart';
 import '../services/prompt_audit.dart';
 import '../services/prompt_builder.dart';
 import '../services/reply_suggestions.dart';
@@ -43,6 +50,7 @@ import '../widgets/chat_search_sheet.dart';
 import '../widgets/message_trash_sheet.dart';
 import '../widgets/import_report_dialog.dart';
 import 'chat_tree_screen.dart';
+import 'memory_screen.dart';
 import 'group_host_screen.dart';
 import '../widgets/common.dart';
 import '../widgets/reply_suggestions_bar.dart';
@@ -167,6 +175,13 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _loading = true;
 
   final _inputCtrl = TextEditingController();
+  final List<ChatImageRef> _pendingImages = [];
+  List<MemoryFact> _memories = const [];
+  bool _listening = false;
+  Dictation? _dictation;
+  SpeechInput? _speech;
+  StreamSubscription<SpeechEvent>? _speechSub;
+  String? _searchNote;
   final _scrollCtrl = ScrollController();
   final _api = ApiClient();
 
@@ -283,6 +298,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _impersonateClient?.dispose();
     _impersonateClient = null;
     _reSettleTimer?.cancel();
+    _speechSub?.cancel();
+    _speech?.stop();
     _api.dispose();
     _scrollCtrl.removeListener(_onScroll);
     _scrollCtrl.dispose();
@@ -335,6 +352,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
+    final memories = await _loadMemories();
     if (!mounted) return;
     final job = ActiveGenerations.instance.of(_convId);
     if (job != null) {
@@ -355,6 +373,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _hitStats = data.hitStats; // 旧会话无记录 = null（不显示命中率）
       _worldBooks = books;
       _authorNote = AuthorNoteStore.load(_convId);
+      _memories = memories;
       _loading = false;
       _msgCache.clear();
       ChatIndexCache.instance.invalidate();
@@ -394,6 +413,7 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
+    final memories = await _loadMemories();
     if (!mounted) return;
     var msgs = data.messages;
     final job = ActiveGenerations.instance.of(_convId);
@@ -414,6 +434,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _hitStats = data.hitStats; // 旧会话无记录 = null（不显示命中率）
       _worldBooks = books;
       _authorNote = AuthorNoteStore.load(_convId);
+      _memories = memories;
       _loading = false;
       _msgCache.clear();
       ChatIndexCache.instance.invalidate();
@@ -743,15 +764,242 @@ class _ChatScreenState extends State<ChatScreen> {
 
   bool get _canConfigure => AppSettings.apiConfigured;
 
-  void _send() => _sendText(_inputCtrl.text);
+  String get _memoryOwnerId => _isGroup ? (widget.groupId ?? '') : widget.charId;
+
+  Future<List<MemoryFact>> _loadMemories() => MemoryStore.load(
+        docs: Storage.docsDir,
+        isGroup: _isGroup,
+        ownerId: _memoryOwnerId,
+      );
+
+  Map<String, String> _imageDataUrls(List<ChatMessage> history) {
+    if (!Storage.isReady) return const {};
+    if (!shouldAttachImages(
+      model: AppSettings.model,
+      mode: imageInputModeFromName(AppSettings.imageInputModeName),
+    )) {
+      return const {};
+    }
+    final out = <String, String>{};
+    for (final message in history) {
+      for (final image in message.images) {
+        final url = ChatImages.dataUrlOf(Storage.docsDir, image);
+        if (url != null) out[image.id] = url;
+      }
+    }
+    return out;
+  }
+
+  void _syncInputEmpty() {
+    _inputEmpty.value =
+        _inputCtrl.text.trim().isEmpty && _pendingImages.isEmpty;
+  }
+
+  Future<void> _captureLongMemory(String transcript) async {
+    if (!AppSettings.apiConfigured || transcript.trim().isEmpty) return;
+    final client = ApiClient();
+    try {
+      final prompt = buildMemoryExtractPrompt(
+        existing: _memories,
+        transcript: transcript,
+      );
+      final raw = await client
+          .summarize(
+            baseUrl: AppSettings.baseUrl,
+            apiKey: AppSettings.apiKey,
+            model: AppSettings.model,
+            system: prompt.system,
+            user: prompt.user,
+            temperature: 0.2,
+            topP: AppSettings.topP,
+            maxTokens: 400,
+            sampling: AppSettings.activePreset.sampling,
+          )
+          .timeout(const Duration(seconds: 40));
+      final merged = mergeMemoryFacts(_memories, parseMemoryLines(raw));
+      await MemoryStore.save(
+        docs: Storage.docsDir,
+        isGroup: _isGroup,
+        ownerId: _memoryOwnerId,
+        facts: merged,
+      );
+      if (!mounted) return;
+      setState(() => _memories = merged);
+    } catch (_) {
+      // 记不住不影响这场对话。
+    } finally {
+      client.dispose();
+    }
+  }
+
+  Future<({bool done, bool ok, List<PromptMessage> messages})> _attachWebSearch(
+    List<PromptMessage> messages,
+    int token,
+  ) async {
+    final config = SearchConfig(
+      enabled: true,
+      provider: searchProviderFromName(AppSettings.webSearchProviderName),
+      apiKey: AppSettings.webSearchApiKey,
+      endpoint: AppSettings.webSearchEndpoint,
+    );
+    if (!config.isReady) {
+      _toast('联网搜索已打开，但还没填好 Key 或接口，这次没有搜索');
+      return (done: false, ok: true, messages: messages);
+    }
+    if (mounted) setState(() => _searchNote = '正在决定要不要查资料…');
+    try {
+      final gen = ChatGenSettings.resolve(_convId);
+      final prep = await prepareWebSearchTurn(
+        config: config,
+        baseUrl: AppSettings.baseUrl,
+        apiKey: AppSettings.apiKey,
+        model: AppSettings.model,
+        messages: messages,
+        temperature: gen.temperature,
+        topP: gen.topP,
+        maxTokens: gen.maxTokens,
+        sampling: gen.sampling,
+      );
+      if (!mounted || token != _genToken) {
+        return (done: true, ok: false, messages: messages);
+      }
+      if (prep.notice != null) _toast(prep.notice!);
+      if (prep.directText != null) {
+        _prevPrompt = _lastPrompt;
+        _lastPrompt = messages;
+        _enqueueDelta(prep.directText!);
+        _flushStream();
+        _lastCompletion = estimateTokens(prep.directText!);
+        if (_isGroup && !_isContinueGen) _stripSpeakerPrefix();
+        setState(() => _applyTokens(null, null));
+        _save(force: true);
+        _followBottom();
+        return (done: true, ok: true, messages: messages);
+      }
+      return (done: false, ok: true, messages: prep.messages);
+    } on ToolsUnsupported catch (e) {
+      _toast(e.message);
+      return (done: false, ok: true, messages: messages);
+    } catch (_) {
+      _toast('搜索没做成，这次按普通对话回复');
+      return (done: false, ok: true, messages: messages);
+    } finally {
+      if (mounted) setState(() => _searchNote = null);
+    }
+  }
+
+  Future<void> _openMemory() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => MemoryScreen(
+          isGroup: _isGroup,
+          ownerId: _memoryOwnerId,
+          title: _chatTitle.isEmpty ? '角色' : _chatTitle,
+          recent: List<ChatMessage>.of(_messages),
+          userName: _macroUserName,
+          nameOf: _nameOf,
+        ),
+      ),
+    );
+    final facts = await _loadMemories();
+    if (!mounted) return;
+    setState(() => _memories = facts);
+  }
+
+  Future<void> _toggleSpeech() async {
+    if (_listening) {
+      await _speechSub?.cancel();
+      await _speech?.stop();
+      if (mounted) setState(() => _listening = false);
+      return;
+    }
+    final speech = _speech ??= ChannelSpeechInput();
+    if (!await speech.isAvailable()) {
+      _toast('这台手机没有系统语音输入');
+      return;
+    }
+    setState(() {
+      _listening = true;
+      _dictation = Dictation(committed: _inputCtrl.text);
+    });
+    _speechSub = speech.listen().listen(
+      (event) {
+        if (!mounted) return;
+        if (event.error != null) {
+          _toast(event.error!);
+          setState(() => _listening = false);
+          return;
+        }
+        final current = _dictation ?? Dictation(committed: _inputCtrl.text);
+        _dictation = event.isFinal ? current.commit(event.text) : current.preview(event.text);
+        _inputCtrl.text = _dictation!.text;
+        _inputCtrl.selection = TextSelection.collapsed(offset: _inputCtrl.text.length);
+        _syncInputEmpty();
+        if (event.isFinal) setState(() => _listening = false);
+      },
+      onError: (Object error) {
+        if (!mounted) return;
+        _toast(speechErrorMessage(null, '$error'));
+        setState(() => _listening = false);
+      },
+      onDone: () {
+        if (mounted) setState(() => _listening = false);
+      },
+    );
+  }
+
+  Future<void> _pickChatImage() async {
+    if (_pendingImages.length >= 4) {
+      _toast('一次最多附 4 张图');
+      return;
+    }
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.image,
+      withData: false,
+    );
+    final path = picked?.files.single.path;
+    if (path == null) return;
+    final file = File(path);
+    final length = await file.length();
+    if (length > ChatImages.maxBytes) {
+      _toast('图片超过 2MB，换一张小一点的');
+      return;
+    }
+    final saved = ChatImages.importBytes(
+      docs: Storage.docsDir,
+      filename: picked!.files.single.name,
+      bytes: await file.readAsBytes(),
+    );
+    if (!mounted) return;
+    if (saved == null) {
+      _toast('只支持 JPEG、PNG、GIF、WebP');
+      return;
+    }
+    setState(() => _pendingImages.add(saved));
+    _syncInputEmpty();
+  }
+
+  void _send() {
+    final images = List<ChatImageRef>.of(_pendingImages);
+    final raw = _inputCtrl.text;
+    if (raw.trim().isEmpty && images.isEmpty) return;
+    setState(_pendingImages.clear);
+    _syncInputEmpty();
+    _sendText(raw, images: images);
+  }
 
   /// 发送一条用户消息（输入框发送与快捷回复共用，走正常生成流程）。
   /// 发送前先跑两条准备管线（都不计命中率）：
   /// 1. v0.6 长对话摘要（可取消，成败都不阻塞发送）；
   /// 2. v0.8.0 上下文满压缩（依次降级，绝不允许发送失败）。
-  void _sendText(String raw) {
+  void _sendText(String raw, {List<ChatImageRef> images = const []}) {
     final text = raw.trim();
-    if (text.isEmpty || _generating || _summarizing || _preparing) return;
+    if ((text.isEmpty && images.isEmpty) ||
+        _generating ||
+        _summarizing ||
+        _preparing) {
+      return;
+    }
     if (!_canConfigure) {
       _promptConfigureApi();
       return;
@@ -762,11 +1010,21 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       return;
     }
-    _prepareAndSend(text);
+    if (images.isNotEmpty &&
+        !shouldAttachImages(
+          model: AppSettings.model,
+          mode: imageInputModeFromName(AppSettings.imageInputModeName),
+        )) {
+      _toast('当前模型看不到图片，这次只发送文字');
+    }
+    _prepareAndSend(text.isEmpty ? '（图片）' : text, images: images);
   }
 
   /// 摘要管线 → 上下文满压缩 → 真正落消息开跑。
-  Future<void> _prepareAndSend(String text) async {
+  Future<void> _prepareAndSend(
+    String text, {
+    List<ChatImageRef> images = const [],
+  }) async {
     _preparing = true;
     try {
       if (_summaryNeeded()) {
@@ -781,7 +1039,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _preparing = false;
     }
     if (!mounted) return;
-    _doSend(text);
+    _doSend(text, images: images);
   }
 
   /// 发送前满压缩（v0.8.0）：发送上下文估算 > 窗口×90% 时依次降级，
@@ -853,7 +1111,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// 实际落消息并开跑（摘要管线的下半场也走这里）。
-  void _doSend(String text) {
+  void _doSend(String text, {List<ChatImageRef> images = const []}) {
     final now = DateTime.now().millisecondsSinceEpoch;
     // 群聊：计算本轮发言序列（@ 点名 → 仅被点名者按群内顺序；否则全员从指针轮转）
     var targets = const <int>[];
@@ -867,7 +1125,12 @@ class _ChatScreenState extends State<ChatScreen> {
       if (targets.isEmpty) return;
     }
     setState(() {
-      _messages.add(ChatMessage(role: 'user', content: text, timestamp: now));
+      _messages.add(ChatMessage(
+        role: 'user',
+        content: text,
+        timestamp: now,
+        images: images,
+      ));
       if (_isGroup) {
         final m = _members[targets.first];
         _messages.add(ChatMessage(
@@ -1229,6 +1492,9 @@ class _ChatScreenState extends State<ChatScreen> {
         _summary = ChatSummary(text: text, updatedAt: early.last.timestamp);
       });
       _save(force: true);
+      if (AppSettings.autoLongMemory) {
+        unawaited(_captureLongMemory(transcript));
+      }
       return true;
     } on TimeoutException {
       _api.cancel();
@@ -1368,12 +1634,18 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     // 继续生成：在现有 messages 末尾附加 system 指令，结果追加到同一消息
-    final toSend = List<PromptMessage>.of(built.messages);
+    var toSend = List<PromptMessage>.of(built.messages);
     if (_isContinueGen) {
       toSend.add(const PromptMessage(
         role: 'system',
         content: kContinueInstruction,
       ));
+    }
+    if (!_isContinueGen && AppSettings.webSearchEnabled) {
+      final searched = await _attachWebSearch(toSend, token);
+      if (!mounted || token != _genToken) return false;
+      if (searched.done) return searched.ok;
+      toSend = searched.messages;
     }
     _prevPrompt = _lastPrompt;
     _lastPrompt = toSend;
@@ -1502,6 +1774,8 @@ class _ChatScreenState extends State<ChatScreen> {
         stPreHistory: st.preHistory,
         stDepthInjections: st.depthInjections,
         hostNudge: _continuationNudge ? _kGroupContinueNudge : null,
+        memoryText: memoryPromptBlock(_memories),
+        imageDataUrls: _imageDataUrls(visible),
       );
     }
     return PromptBuilder.build(
@@ -1516,6 +1790,8 @@ class _ChatScreenState extends State<ChatScreen> {
       stSystemPrefix: st.systemPrefix,
       stPreHistory: st.preHistory,
       stDepthInjections: st.depthInjections,
+      memoryText: memoryPromptBlock(_memories),
+      imageDataUrls: _imageDataUrls(visible),
     );
   }
 
@@ -2170,6 +2446,17 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () {
                 Navigator.pop(context);
                 _showTrash();
+              },
+            ),
+            SheetMenuItem(
+              icon: Icons.psychology_alt_outlined,
+              title: '长期记忆',
+              subtitle: _memories.isEmpty
+                  ? '记下事实，换一段聊天也还在'
+                  : '已有 ${_memories.length} 条，跟这个角色走',
+              onTap: () {
+                Navigator.pop(context);
+                _openMemory();
               },
             ),
             SheetMenuItem(
@@ -3470,6 +3757,29 @@ class _ChatScreenState extends State<ChatScreen> {
             ? CrossAxisAlignment.end
             : CrossAxisAlignment.start,
         children: [
+          if (isUser && m.images.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Wrap(
+                spacing: 6,
+                children: [
+                  for (final image in m.images)
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(
+                        File(
+                          '${Storage.docsDir.path}${Platform.pathSeparator}'
+                          '${image.relativePath.replaceAll('/', Platform.pathSeparator)}',
+                        ),
+                        width: 160,
+                        height: 120,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
           bubble,          if (m.hidden)
             Padding(
               padding: const EdgeInsets.only(top: 2, left: 6, right: 6),
@@ -4218,9 +4528,93 @@ class _ChatScreenState extends State<ChatScreen> {
             ],
             // 上下文占用提示（v0.14.2）：紧贴输入框上方，低调不抢注意力
             _buildContextHint(scheme),
+            if (_searchNote != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Text(
+                  _searchNote!,
+                  style: TextStyle(
+                    fontSize: AppType.caption,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            if (_pendingImages.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final image in _pendingImages)
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(8),
+                            child: Image.file(
+                              File(
+                                '${Storage.docsDir.path}${Platform.pathSeparator}'
+                                '${image.relativePath.replaceAll('/', Platform.pathSeparator)}',
+                              ),
+                              width: 56,
+                              height: 56,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                          Positioned(
+                            top: -6,
+                            right: -6,
+                            child: IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 22,
+                                minHeight: 22,
+                              ),
+                              onPressed: () {
+                                setState(() => _pendingImages.remove(image));
+                                _syncInputEmpty();
+                              },
+                              icon: const Icon(Icons.close, size: 14),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                SizedBox(
+                  width: 34,
+                  height: 40,
+                  child: IconButton(
+                    onPressed: (_generating || _summarizing) ? null : _toggleSpeech,
+                    padding: EdgeInsets.zero,
+                    tooltip: _listening ? '停止听写' : '语音输入',
+                    icon: Icon(
+                      _listening ? Icons.mic : Icons.mic_none_outlined,
+                      size: 18,
+                      color: _listening ? scheme.primary : scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 34,
+                  height: 40,
+                  child: IconButton(
+                    onPressed: (_generating || _summarizing) ? null : _pickChatImage,
+                    padding: EdgeInsets.zero,
+                    tooltip: '从相册添加图片',
+                    icon: Icon(
+                      Icons.image_outlined,
+                      size: 18,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
                 // 「替我说一句」/「生成建议回复」二选一（v0.18.0）：
                 // 只渲染当前模式对应的按钮；都关闭时左侧完全不占位
                 if (AppSettings.assistMode == AssistMode.impersonate) ...[
@@ -4287,8 +4681,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                     ),
                     // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
-                    onChanged: (_) =>
-                        _inputEmpty.value = _inputCtrl.text.trim().isEmpty,
+                    onChanged: (_) => _syncInputEmpty(),
                     onSubmitted: (_) => _send(),
                   ),
                 ),

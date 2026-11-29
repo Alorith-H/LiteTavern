@@ -9,7 +9,7 @@
 
 下载页：https://github.com/Alorith-H/LiteTavern/releases)
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569b?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Tests](https://img.shields.io/badge/tests-702%20passed-brightgreen)](#开发)
+[![Tests](https://img.shields.io/badge/tests-713%20passed-brightgreen)](#开发)
 [![License](https://img.shields.io/github/license/Alorith-H/LiteTavern)](LICENSE)
 
 **作者：Alorith** · 问题与建议：[Issues](https://github.com/Alorith-H/LiteTavern/issues)
@@ -24,6 +24,10 @@
 - **单人聊天**：与单个角色长期对话，支持重新生成、继续生成、编辑消息、多版本变体切换。
 - **群聊**：多个角色同场，按顺序轮转发言，各自人设；单人/群聊以胶囊滑动切换。
 - **流式输出**：逐字显示，可在设置里关闭改为整段返回。
+- **语音输入**：输入栏麦克风使用手机系统语音识别，不需要额外的语音 Key。
+- **图片**：可从相册发送 JPEG / PNG / GIF / WebP。deepseek-flash 能看到图并只回文字；文字模型默认只显示、不发送。
+- **长期记忆**：事实跟角色（或群）走，存在本机角色目录里，可以查看和修改。早期摘要仍然只压缩当前这段对话。
+- **联网搜索**：在设置里填写博查、Tavily 或自定义接口。支持工具调用的模型可以在这一轮请求搜索，应用再去查，模型自己不会打开网页。
 - **消息操作**：对模型隐藏（本地保留、不发给模型）、删除这一条、删除这条及以后，均二次确认。删掉的消息进回收站，可以还原；清空对话和删除整段聊天也一样。
 - **对话内搜索**：在这段聊天里搜关键词，点结果直接跳到那条消息。
 - **后台生成**：退出会话页不会中断生成，回来自动接管并恢复「停止」按钮；停止即取消请求。
@@ -88,7 +92,7 @@
 ```bash
 flutter pub get
 flutter analyze          # 期望：No issues found!
-flutter test             # 期望：702 tests passed
+flutter test             # 期望：713 tests passed
 flutter build apk --release
 ```
 
@@ -111,7 +115,7 @@ lib/
 ├── services/                 存储、API、提示词、世界书、摘要、生成管理、
 │                             市场、翻译、导出、token 估算等
 └── widgets/                  通用组件、分段胶囊、建议回复条
-test/                         单元 + Widget 测试（51 个文件，702 例）
+test/                         单元 + Widget 测试（52 个文件，713 例）
 ```
 
 ## 已知边界

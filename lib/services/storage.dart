@@ -1710,6 +1710,44 @@ class AppSettings {
   static bool get autoSummarize => _sp.getBool(_kAutoSummarize) ?? true;
   static set autoSummarize(bool v) => _sp.setBool(_kAutoSummarize, v);
 
+  /// 摘要时顺手抽出长期记忆（v0.49.0）。默认开，会多一次模型调用。
+  static bool get autoLongMemory => _sp.getBool(_kAutoLongMemory) ?? true;
+  static set autoLongMemory(bool v) => _sp.setBool(_kAutoLongMemory, v);
+  static const _kAutoLongMemory = 'auto_long_memory';
+
+  /// 图片怎么发给模型：auto / on / off。
+  static String get imageInputModeName =>
+      _sp.getString(_kImageInputMode) ?? 'auto';
+  static set imageInputModeName(String v) =>
+      _sp.setString(_kImageInputMode, v.trim().isEmpty ? 'auto' : v.trim());
+  static const _kImageInputMode = 'image_input_mode';
+
+  /// 联网搜索（v0.49.0）。默认关。模型不会自己上网，打开后才会挂工具。
+  static bool get webSearchEnabled => _sp.getBool(_kWebSearchEnabled) ?? false;
+  static set webSearchEnabled(bool v) => _sp.setBool(_kWebSearchEnabled, v);
+  static const _kWebSearchEnabled = 'web_search_enabled';
+
+  /// bocha / tavily / custom。
+  static String get webSearchProviderName =>
+      _sp.getString(_kWebSearchProvider) ?? 'bocha';
+  static set webSearchProviderName(String v) =>
+      _sp.setString(_kWebSearchProvider, v.trim().isEmpty ? 'bocha' : v.trim());
+  static const _kWebSearchProvider = 'web_search_provider';
+
+  static String get webSearchApiKey => _sp.getString(_kWebSearchKey) ?? '';
+  static set webSearchApiKey(String v) => v.trim().isEmpty
+      ? _sp.remove(_kWebSearchKey)
+      : _sp.setString(_kWebSearchKey, v.trim());
+  static const _kWebSearchKey = 'web_search_api_key';
+
+  /// 留空则用所选来源的默认地址。
+  static String get webSearchEndpoint =>
+      _sp.getString(_kWebSearchEndpoint) ?? '';
+  static set webSearchEndpoint(String v) => v.trim().isEmpty
+      ? _sp.remove(_kWebSearchEndpoint)
+      : _sp.setString(_kWebSearchEndpoint, v.trim());
+  static const _kWebSearchEndpoint = 'web_search_endpoint';
+
   static bool get apiConfigured =>
       baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
 }

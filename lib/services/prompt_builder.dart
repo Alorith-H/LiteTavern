@@ -6,14 +6,88 @@ import 'macros.dart';
 import 'storage.dart';
 import 'world_info_engine.dart';
 
+/// 多模态内容的一段：文字，或一张图的 data URL / https URL。
+class PromptContentPart {
+  const PromptContentPart.text(this.text) : imageUrl = null;
+
+  const PromptContentPart.image(this.imageUrl) : text = null;
+
+  final String? text;
+  final String? imageUrl;
+
+  Map<String, dynamic> toJson() {
+    if (imageUrl != null) {
+      return {
+        'type': 'image_url',
+        'image_url': {'url': imageUrl},
+      };
+    }
+    return {'type': 'text', 'text': text ?? ''};
+  }
+}
+
+/// 模型发起的一次工具调用（联网搜索用）。
+class ToolCallRef {
+  const ToolCallRef({
+    required this.id,
+    required this.name,
+    required this.arguments,
+  });
+
+  final String id;
+  final String name;
+  final String arguments;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': 'function',
+        'function': {'name': name, 'arguments': arguments},
+      };
+}
+
 /// 一条待发送给 API 的消息。
+///
+/// [parts] 为空时 `content` 仍是字符串，和以前的请求体一样。
+/// 有图片时 `content` 变成文字段 + image_url 段。
+/// [toolCalls] / [toolCallId] 只在工具往返里出现。
 class PromptMessage {
   final String role;
   final String content;
+  final List<PromptContentPart> parts;
+  final List<ToolCallRef> toolCalls;
+  final String? toolCallId;
 
-  const PromptMessage({required this.role, required this.content});
+  const PromptMessage({
+    required this.role,
+    required this.content,
+    this.parts = const [],
+    this.toolCalls = const [],
+    this.toolCallId,
+  });
 
-  Map<String, dynamic> toJson() => {'role': role, 'content': content};
+  Map<String, dynamic> toJson() {
+    if (role == 'tool') {
+      return {
+        'role': 'tool',
+        'tool_call_id': toolCallId ?? '',
+        'content': content,
+      };
+    }
+    if (toolCalls.isNotEmpty) {
+      return {
+        'role': role,
+        if (content.isNotEmpty) 'content': content,
+        'tool_calls': [for (final call in toolCalls) call.toJson()],
+      };
+    }
+    if (parts.isNotEmpty) {
+      return {
+        'role': role,
+        'content': [for (final part in parts) part.toJson()],
+      };
+    }
+    return {'role': role, 'content': content};
+  }
 }
 
 /// 按深度注入历史的一条块（v0.31.0，SillyTavern 兼容模式用）。
@@ -73,6 +147,8 @@ class PromptBuilder {
     String? stSystemPrefix,
     List<PromptMessage>? stPreHistory,
     List<DepthInjection>? stDepthInjections,
+    String? memoryText,
+    Map<String, String> imageDataUrls = const {},
   }) {
     // 上下文保留条数来自设置；SharedPreferences 未初始化（如单元测试）时回退默认 40
     var limit = historyLimit ??
@@ -158,6 +234,11 @@ class PromptBuilder {
       if (sb.isNotEmpty) sb.writeln();
       sb.writeln('【早期对话摘要】$summary');
     }
+    final memory = memoryText?.trim() ?? '';
+    if (memory.isNotEmpty) {
+      if (sb.isNotEmpty) sb.writeln();
+      sb.writeln(memory);
+    }
 
     final systemText = sb.toString();
     final messages = <PromptMessage>[
@@ -184,7 +265,12 @@ class PromptBuilder {
       hist = hist.sublist(hist.length - limit);
     }
     final rendered = [
-      for (final m in hist) PromptMessage(role: m.role, content: macro(m.content)),
+      for (final m in hist)
+        _withImages(
+          PromptMessage(role: m.role, content: macro(m.content)),
+          m,
+          imageDataUrls,
+        ),
     ];
     // position=1：以 user 消息形式按 depth 插入历史
     messages.addAll(_injectDepthEntries(rendered, parts.depth));
@@ -224,6 +310,8 @@ class PromptBuilder {
     /// 群聊主持「让大家接着说」（v0.36.0）：作为最后一条 user 消息的临时提示，
     /// 不写进聊天记录。
     String? hostNudge,
+    String? memoryText,
+    Map<String, String> imageDataUrls = const {},
   }) {
     var limit = historyLimit ??
         (AppSettings.initialized ? AppSettings.contextHistoryLimit : maxHistory);
@@ -320,6 +408,11 @@ class PromptBuilder {
       sb.writeln();
       sb.writeln('【早期对话摘要】$summary');
     }
+    final memory = memoryText?.trim() ?? '';
+    if (memory.isNotEmpty) {
+      sb.writeln();
+      sb.writeln(memory);
+    }
 
     final systemText = sb.toString();
     final messages = <PromptMessage>[
@@ -343,7 +436,11 @@ class PromptBuilder {
       if (m.role == 'user') {
         final content =
             macroFor('$userName: ${m.content}', defaultName);
-        rendered.add(PromptMessage(role: 'user', content: content));
+        rendered.add(_withImages(
+          PromptMessage(role: 'user', content: content),
+          m,
+          imageDataUrls,
+        ));
       } else {
         final name = nameOf(m);
         final content = macroFor('$name: ${m.content}', name);
@@ -372,6 +469,28 @@ class PromptBuilder {
       messages: messages,
       systemText: systemText,
       activated: activated,
+    );
+  }
+
+  static PromptMessage _withImages(
+    PromptMessage message,
+    ChatMessage source,
+    Map<String, String> imageDataUrls,
+  ) {
+    if (source.images.isEmpty || imageDataUrls.isEmpty) return message;
+    final parts = <PromptContentPart>[
+      if (message.content.trim().isNotEmpty)
+        PromptContentPart.text(message.content),
+    ];
+    for (final image in source.images) {
+      final url = imageDataUrls[image.id];
+      if (url != null && url.isNotEmpty) parts.add(PromptContentPart.image(url));
+    }
+    if (!parts.any((part) => part.imageUrl != null)) return message;
+    return PromptMessage(
+      role: message.role,
+      content: message.content,
+      parts: parts,
     );
   }
 

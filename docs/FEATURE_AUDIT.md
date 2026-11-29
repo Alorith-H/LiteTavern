@@ -173,7 +173,15 @@
 - 测试：`test/v40_test.dart` 改 5 例（含返回箭头回一级、点空白回一级、系统返回先回一级）；
   `test/v21_test.dart` / `test/v37_test.dart` / `test/v39_test.dart` 同步新分组；全量 **559 全过**。
 
-## 8. 本轮变更记录（v0.48.0）
+## 8. 本轮变更记录（v0.49.0）
+
+- 语音输入：Android 系统 `SpeechRecognizer`（`SpeechBridge.kt`），不另备语音 Key。听写拼接在 `joinDictation`。
+- 长期记忆：`lib/services/long_memory.dart`，单聊写 `characters/<id>/memory.json`，群聊写 `groups/<id>/memory.json`。和早期摘要分开，摘要仍只压当前这段。聊天菜单可查看和修改。
+- 联网搜索：`lib/services/web_search.dart`。设置里配博查 / Tavily / 自定义接口。只给支持工具调用的请求挂 `web_search`，由应用去查，不假装模型自己能上网。
+- 相册图片：JPEG / PNG / GIF / WebP，存在 `conversations/images/`。`deepseek-flash` 等按 `image_url` data URL 发送；GLM / Kimi / MiMo 文字预设默认不发送图片。不做图像生成。
+- 测试：`test/v49_test.dart`。
+
+## 9. 本轮变更记录（v0.48.0）
 
 - 备份可选密码：`lib/services/backup_crypto.dart`（PBKDF2-HMAC-SHA256 + AES-GCM，文件头 `LTB1`）。不设密码仍是旧 zip；`openBackup` 对旧包忽略密码。
 - 恢复前自动快照：`BackupService.snapshotCurrent`，写在 `snapshots/`，最多 8 份，不打进下一次备份。快照失败则取消恢复。
