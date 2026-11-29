@@ -1700,6 +1700,30 @@ class AppSettings {
   static bool get richTextEnabled => _sp.getBool(_kRichText) ?? true;
   static set richTextEnabled(bool v) => _sp.setBool(_kRichText, v);
 
+  // -------------------------------------------------- 高级前端渲染（v0.50） --
+
+  /// 高级前端渲染总开关：默认**关**。没存过 / null 一律当关，不做迁移。
+  /// 关着时聊天页完全走原来的富文本 / 纯文本气泡，不创建 WebView。
+  static bool get advancedRenderingEnabled =>
+      _sp.getBool(_kAdvancedRendering) ?? false;
+  static set advancedRenderingEnabled(bool v) =>
+      _sp.setBool(_kAdvancedRendering, v);
+  static const _kAdvancedRendering = 'advanced_rendering_enabled';
+
+  /// 气泡内 JavaScript：默认**关**，且必须总开关也开才生效。
+  static bool get bubbleJavascriptEnabled =>
+      _sp.getBool(_kBubbleJavascript) ?? false;
+  static set bubbleJavascriptEnabled(bool v) =>
+      _sp.setBool(_kBubbleJavascript, v);
+  static const _kBubbleJavascript = 'bubble_javascript_enabled';
+
+  /// 主题脚本：默认**关**，与气泡 JS 独立；运行主题自带 customJs。
+  static bool get themeJavascriptEnabled =>
+      _sp.getBool(_kThemeJavascript) ?? false;
+  static set themeJavascriptEnabled(bool v) =>
+      _sp.setBool(_kThemeJavascript, v);
+  static const _kThemeJavascript = 'theme_javascript_enabled';
+
   static const _kChatAnimations = 'chat_animations';
 
   /// 对话动效（v0.47.0）：流式光标与新消息浮现。默认开。

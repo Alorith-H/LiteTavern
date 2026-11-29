@@ -24,7 +24,9 @@ import '../widgets/whats_new_dialog.dart';
 import '../widgets/update_flow.dart';
 import 'advanced_settings_screen.dart';
 import 'api_config_screen.dart';
+import 'custom_themes_screen.dart';
 import 'display_regex_screen.dart';
+import 'html_plugins_screen.dart';
 import 'diagnostics_screen.dart';
 import 'gen_presets_screen.dart';
 import 'onboarding_screen.dart';
@@ -1392,6 +1394,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
           if (mounted) setState(() {});
         },
       ),
+      const Divider(height: 1),
+      const SectionHeader('高级前端渲染'),
+      _switchRow(
+        title: '高级前端渲染',
+        subtitle: '开启后，聊天气泡里的 HTML/CSS 可以显示；自定义主题和插件页面也会生效。默认关闭。',
+        value: AppSettings.advancedRenderingEnabled,
+        onChanged: (v) {
+          setState(() => AppSettings.advancedRenderingEnabled = v);
+        },
+      ),
+      const Divider(height: 1),
+      _switchRow(
+        title: '气泡内 JavaScript',
+        subtitle: '默认关闭。打开后才运行气泡 HTML 里的脚本；脚本不能读应用文件、密钥或其他聊天。',
+        value: AppSettings.bubbleJavascriptEnabled,
+        enabled: AppSettings.advancedRenderingEnabled,
+        onChanged: (v) {
+          setState(() => AppSettings.bubbleJavascriptEnabled = v);
+        },
+      ),
+      const Divider(height: 1),
+      _switchRow(
+        title: '主题脚本',
+        subtitle: '允许当前聊天的自定义主题运行 JavaScript。和气泡脚本分开控制。',
+        value: AppSettings.themeJavascriptEnabled,
+        enabled: AppSettings.advancedRenderingEnabled,
+        onChanged: (v) {
+          setState(() => AppSettings.themeJavascriptEnabled = v);
+        },
+      ),
+      const Divider(height: 1),
+      _actionRow(
+        title: '自定义主题',
+        subtitle: '新建 / 编辑 / 导入主题，写了 CSS 和可选 JS；再到聊天菜单里套用',
+        trailing: _chevron(scheme),
+        onTap: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const CustomThemesScreen()),
+          );
+          if (mounted) setState(() {});
+        },
+      ),
+      const Divider(height: 1),
+      _actionRow(
+        title: '聊天页插件',
+        subtitle: '导入 zip / .ltp，启用后把 HTML 挂成状态栏、浮层或整页',
+        trailing: _chevron(scheme),
+        onTap: () async {
+          await Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const HtmlPluginsScreen()),
+          );
+          if (mounted) setState(() {});
+        },
+      ),
       const SizedBox(height: 8),
       const Divider(height: 1),
       const SectionHeader('主题'),
@@ -1689,6 +1745,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? subtitle,
     required bool value,
     required ValueChanged<bool> onChanged,
+    bool enabled = true,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
@@ -1719,7 +1776,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ],
             ),
           ),
-          Switch(value: value, onChanged: onChanged),
+          Switch(value: value, onChanged: enabled ? onChanged : null),
         ],
       ),
     );

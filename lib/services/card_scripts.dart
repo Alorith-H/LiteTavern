@@ -46,7 +46,8 @@ class CardScriptScan {
     for (final w in htmlWarnings) {
       out.add(ScriptFinding(
         '正文里发现疑似 HTML / 脚本',
-        '「$w」——不会被渲染或执行（聊天正文按纯文本/Markdown 显示）。',
+        '「$w」——这里只做提示，不执行卡内脚本。'
+        '聊天正文里的 HTML 是否显示由「高级前端渲染」开关单独控制。',
       ));
     }
     return out;
