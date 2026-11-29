@@ -3059,8 +3059,9 @@ class _ChatScreenState extends State<ChatScreen> {
     return total;
   }
 
-  /// 输入框上方的上下文占用提示（v0.14.2）：细进度条 + 百分比。
-  /// 刻意做得不显眼（2.5px、低透明度、9.5px 小字），点按打开明细。
+  /// 输入框上方的上下文占用提示（v0.14.2）。
+  /// v0.50.0：占用低时只留一条很淡的进度条，不显示百分比；
+  /// 到 40% 或超过预算才用安静的小字提示。点按打开明细。
   Widget _buildContextHint(ColorScheme scheme) {
     final window = AppSettings.contextWindow;
     if (window <= 0) return const SizedBox.shrink();
@@ -3074,6 +3075,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final percentLabel = rawPercent < 10
         ? rawPercent.toStringAsFixed(1)
         : '${contextPercent(total, window)}';
+    // 低于 40% 且未超预算时不再展示数字，避免像调试信息。
+    final showLabel = over || rawPercent >= 40;
     return InkWell(
       onTap: _showContextUsage,
       borderRadius: BorderRadius.circular(4),
@@ -3087,20 +3090,26 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: LinearProgressIndicator(
                   value: ratio,
                   minHeight: 2.5,
-                  color: color.withValues(alpha: over ? 0.9 : 0.5),
+                  color: color.withValues(
+                    alpha: over ? 0.9 : (showLabel ? 0.5 : 0.28),
+                  ),
                   backgroundColor:
                       scheme.surfaceContainerHighest.withValues(alpha: 0.5),
                 ),
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              '上下文 $percentLabel%',
-              style: TextStyle(
-                fontSize: 9.5,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
+            if (showLabel) ...[
+              const SizedBox(width: 8),
+              Text(
+                '上下文 $percentLabel%',
+                style: TextStyle(
+                  fontSize: 9.5,
+                  color: over
+                      ? scheme.error
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.55),
+                ),
               ),
-            ),
+            ],
           ],
         ),
       ),
@@ -3370,13 +3379,16 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // 主题（亮度+主题色）/ 宽度 / 字号 / 时间戳开关变化 → 气泡缓存整体失效
+    // 主题（亮度+主题色）/ 宽度 / 字号 / 排版 / 显示开关变化 → 气泡缓存整体失效
     final cacheToken = (
       Theme.of(context).brightness,
       scheme.primary.toARGB32(),
       MediaQuery.sizeOf(context).width,
       AppSettings.chatFontSize,
       AppSettings.showTimestamps,
+      AppSettings.showMessageUsage,
+      AppSettings.chatLayout,
+      AppSettings.richTextEnabled,
     );
     if (cacheToken != _cacheToken) {
       _cacheToken = cacheToken;
@@ -3527,8 +3539,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final novel = layout == ChatLayout.novel;
     final senderLabel = isUser ? '' : _senderLabelOf(m);
 
-    // 气泡令牌：用户 = accent 10% 淡底、右侧、圆角 16（右下 4）；
-    // 角色 = surface 底 + hairline 描边、左侧、圆角 16（左下 4）；无阴影。
+    // 气泡令牌（v0.50.0）：用户 = accent 16% 淡底 + 极淡同色描边、右侧、
+    // 圆角 16（右下 4）；角色 = surface 纸卡 + 更清楚的 ink hairline、
+    // 左侧、圆角 16（左下 4）；无阴影。深色下描边同样保持可见。
+    final isDark = scheme.brightness == Brightness.dark;
+    final assistantBorder =
+        scheme.onSurface.withValues(alpha: isDark ? 0.22 : 0.16);
     Widget bubble = Container(
       margin: EdgeInsets.symmetric(vertical: style.verticalMargin),
       padding: EdgeInsets.symmetric(
@@ -3541,9 +3557,13 @@ class _ChatScreenState extends State<ChatScreen> {
       decoration: style.bubble
           ? BoxDecoration(
               color: isUser
-                  ? scheme.primary.withValues(alpha: 0.10)
+                  ? scheme.primary.withValues(alpha: 0.16)
                   : scheme.surface,
-              border: isUser ? null : Border.all(color: scheme.outline),
+              border: Border.all(
+                color: isUser
+                    ? scheme.primary.withValues(alpha: 0.12)
+                    : assistantBorder,
+              ),
               borderRadius: BorderRadius.only(
                 topLeft: const Radius.circular(16),
                 topRight: const Radius.circular(16),
@@ -3626,7 +3646,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 text: DisplayRegexLibrary.apply(m.content, isUser: isUser),
                 style: TextStyle(
                   fontSize: fontSize,
-                  height: 1.5,
+                  height: AppType.chatHeight,
                   color: scheme.onSurface,
                 ),
                 // 流式生成时末尾跟一个闪烁光标，看起来是「正在写」，
@@ -3638,7 +3658,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 DisplayRegexLibrary.apply(m.content, isUser: isUser),
                 style: TextStyle(
                   fontSize: fontSize,
-                  height: 1.5,
+                  height: AppType.chatHeight,
                   color: scheme.onSurface,
                 ),
               ),
@@ -3726,24 +3746,14 @@ class _ChatScreenState extends State<ChatScreen> {
       );
     }
 
-    // AI：模型名 + token/时间小字行；用户：时间戳开关下的时间行
+    // AI：默认只显示时间（若开了时间戳）；用量与模型名要显式打开开关。
+    // 用户：时间戳开关下的时间行。
     String? infoLine;
     if (!isUser) {
-      final usage = m.currentVariantUsage;
-      String? tokens;
-      if (usage != null) {
-        final a = usage.estimated ? '约' : '';
-        final pin = formatTokenCount(usage.prompt!);
-        final cout = formatTokenCount(usage.completion!);
-        tokens = showTs
-            ? '$a输入 $pin · $a输出 $cout'
-            : '$a输入 $pin · $a输出 $cout tokens';
-      }
-      final modelName = (m.model ?? '').trim();
       final parts = <String>[
         // v0.21.1：顺序为「输入/输出 → 模型名 → 时间」
-        ?tokens,
-        if (modelName.isNotEmpty) modelName,
+        if (AppSettings.showMessageUsage)
+          ?_messageUsageLine(m, withTokensWord: !showTs),
         if (showTs) _formatTime(m.timestamp),
       ];
       infoLine = parts.isEmpty ? null : parts.join(' · ');
@@ -3878,6 +3888,23 @@ class _ChatScreenState extends State<ChatScreen> {
     return '${p2(d.month)}-${p2(d.day)} ${p2(d.hour)}:${p2(d.minute)}';
   }
 
+  /// 一条回复的用量摘要：输入 / 输出 token + 模型名，缺哪段就跳过哪段。
+  /// [withTokensWord] 仅用于气泡下方的小字行，长按复制时保持简短。
+  String? _messageUsageLine(ChatMessage m, {required bool withTokensWord}) {
+    final parts = <String>[];
+    final usage = m.currentVariantUsage;
+    if (usage != null) {
+      final a = usage.estimated ? '约' : '';
+      final pin = formatTokenCount(usage.prompt!);
+      final cout = formatTokenCount(usage.completion!);
+      final suffix = withTokensWord ? ' tokens' : '';
+      parts.add('$a输入 $pin · $a输出 $cout$suffix');
+    }
+    final modelName = (m.model ?? '').trim();
+    if (modelName.isNotEmpty) parts.add(modelName);
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
   /// 长按消息 → 复制 / 编辑 / 重新生成（仅最后一条 AI 回复）。
   void _showMessageActions(ChatMessage m) {
     if (m.content.isEmpty) return;
@@ -3889,6 +3916,8 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages.take(index).any((x) => x.role == 'user');
     final isUser = m.role == 'user';
     final hiddenHint = m.hidden ? '恢复后这条会重新发给模型' : '本地仍然保留并显示，只是不再发给模型';
+    // 用量默认不在气泡下显示，但长按始终能看到；没有用量也没有模型名时不加这一项。
+    final usageLine = _messageUsageLine(m, withTokensWord: false);
 
     // v0.39.0：按「查看与修改 / 剧情 / 给模型 / 危险操作」分组，
     // 删除类统一放最后并标红。
@@ -3922,6 +3951,20 @@ class _ChatScreenState extends State<ChatScreen> {
             _editMessage(m);
           },
         ),
+        if (usageLine != null)
+          SheetMenuItem(
+            icon: Icons.toll_outlined,
+            title: '这条的用量',
+            subtitle: usageLine,
+            onTap: () async {
+              Navigator.pop(context);
+              await Clipboard.setData(ClipboardData(text: usageLine));
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('已复制')),
+              );
+            },
+          ),
         const SheetMenuSection('剧情'),
         if (canRegen)
           SheetMenuItem(

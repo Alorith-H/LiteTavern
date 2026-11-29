@@ -1677,6 +1677,15 @@ class AppSettings {
   static bool get showTimestamps => _sp.getBool(_kShowTimestamps) ?? false;
   static set showTimestamps(bool v) => _sp.setBool(_kShowTimestamps, v);
 
+  static const _kShowMessageUsage = 'show_message_usage';
+
+  /// 角色回复下方的用量 / 模型名开关（v0.50.0），默认关。
+  /// 关掉后仍可在长按消息的「这条的用量」里查看与复制。
+  static bool get showMessageUsage =>
+      _sp.getBool(_kShowMessageUsage) ?? false;
+  static set showMessageUsage(bool v) =>
+      _sp.setBool(_kShowMessageUsage, v);
+
   static const _kChatLayout = 'chat_layout';
 
   /// 对话排版（v0.37.0）：气泡（默认）/ 小说。只影响显示。
