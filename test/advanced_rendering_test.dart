@@ -206,6 +206,111 @@ void main() {
       expect('<br>'.allMatches(html), hasLength(2));
     });
 
+    test('富文本转 HTML：强调 / 动作 / 台词 / 引用 / 列表 / 代码 / 标题 / 链接', () {
+      const sample = '''
+**强调** 和 *动作* 和 「台词」
+> 引用一句
+- 列表一
+1. 有序一
+```dart
+final ok = a < b;
+```
+# 标题一
+[文字](https://example.com)
+''';
+      final html = AdvancedRendering.richTextToHtml(sample);
+      // 标记符号不再原样出现。
+      expect(html, isNot(contains('**强调**')));
+      expect(html, isNot(contains('*动作*')));
+      expect(html, isNot(contains('```')));
+      expect(html, isNot(contains('# 标题一')));
+      // 命名空间类齐全。
+      expect(html, contains('lt-rich-bold'));
+      expect(html, contains('lt-rich-action'));
+      expect(html, contains('lt-rich-dialogue'));
+      expect(html, contains('lt-rich-quote'));
+      expect(html, contains('lt-rich-bullet'));
+      expect(html, contains('lt-rich-numbered'));
+      expect(html, contains('lt-rich-code'));
+      expect(html, contains('lt-rich-h1'));
+      expect(html, contains('lt-rich-link'));
+      expect(html, contains('href="https://example.com"'));
+      // 代码 / 文本里的 < 必须转义，不能提前闭合标签。
+      expect(html, isNot(contains('final ok = a < b')));
+      expect(html, contains('final ok = a &lt; b'));
+      expect(html, contains('lt-rich-p'));
+    });
+
+    test('messageBodyHtml：真实 HTML 原样保留，纯文本按开关走富文本或转义', () {
+      const raw = '<p>段落</p>';
+      final html = AdvancedRendering.messageBodyHtml(
+        raw,
+        richTextEnabled: true,
+      );
+      expect(html, raw);
+      expect(html, isNot(contains('lt-rich-')));
+
+      const plain = '**强调**\n第二行';
+      final rich = AdvancedRendering.messageBodyHtml(
+        plain,
+        richTextEnabled: true,
+      );
+      expect(rich, contains('lt-rich-bold'));
+      expect(rich, isNot(contains('**强调**')));
+
+      final escaped = AdvancedRendering.messageBodyHtml(
+        'a < b\n第二行',
+        richTextEnabled: false,
+      );
+      expect(escaped, contains('&lt;'));
+      expect(escaped, contains('<br>'));
+      expect(escaped, isNot(contains('lt-rich-')));
+    });
+
+    test('默认富文本 CSS 在主题气泡 CSS 之后，不被 sceneBubbleCss 清掉', () {
+      final doc = AdvancedRendering.buildMessageDocument(
+        messageHtml: '<div class="lt-rich-quote">引用</div>',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+        themeCss:
+            '${CustomThemeStore.sceneBubbleCss}\n'
+            '.lt-message { color: red; }',
+      );
+      expect(doc, contains('.lt-rich-bullet'));
+      expect(doc, contains('.lt-rich-quote'));
+      expect(doc, contains('.lt-rich-code'));
+      expect(doc, contains('.lt-rich-table'));
+      // 默认富文本层必须晚于主题气泡 CSS，主题的 .lt-message 规则无法抹掉它。
+      expect(
+        doc.indexOf('.lt-rich-quote'),
+        greaterThan(doc.indexOf('.lt-message { color: red; }')),
+      );
+      expect(doc.indexOf('.lt-rich-quote'), greaterThan(doc.indexOf('场景气泡')));
+      // 主题的 .lt-message { color: red; } 不会删掉后面的富文本规则。
+      expect(doc.indexOf('.lt-rich-quote'), greaterThan(0));
+    });
+
+    test('主题富文本 CSS 在默认富文本之后注入，可覆盖默认层', () {
+      final doc = AdvancedRendering.buildMessageDocument(
+        messageHtml: '正文',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+        themeRichTextCss: '.lt-rich-quote { color: pink; }',
+      );
+      expect(doc, contains('.lt-rich-quote { color: pink; }'));
+      expect(
+        doc.indexOf('.lt-rich-quote { color: pink; }'),
+        greaterThan(doc.indexOf('.lt-rich-quote {')),
+      );
+      // 颜色变量也来自 ColorScheme，供 CSS 使用。
+      expect(doc, contains('--lt-on-variant:'));
+      expect(doc, contains('--lt-code-bg:'));
+      expect(doc, contains('--lt-code-border:'));
+      expect(doc, contains('--lt-table-header:'));
+      expect(doc, contains('--lt-table-row-divider:'));
+      expect(doc, isNot(contains('https://')));
+    });
+
     test('默认气泡 CSS：role class + CSS 变量 + 主题 CSS 在后', () {
       final user = AdvancedRendering.buildMessageDocument(
         messageHtml: '用户',
@@ -315,6 +420,78 @@ void main() {
       );
       expect(doc, contains('background: transparent'));
     });
+
+    test('聊天背景文档不再嵌入视口像素高度，同样输入生成同一文档', () {
+      const css = 'html.lt-chat-bg, body.lt-chat-bg { background: #123456; }';
+      const uri = 'data:image/png;base64,AAAA';
+      final first = AdvancedRendering.buildChatBackgroundDocument(
+        themeCss: css,
+        backgroundDataUri: uri,
+      );
+      final second = AdvancedRendering.buildChatBackgroundDocument(
+        themeCss: css,
+        backgroundDataUri: uri,
+      );
+      expect(first, second);
+      expect(first, contains('height: 100%'));
+      expect(first, contains('min-height: 100%'));
+      expect(RegExp(r'(?:min-)?height:\s*\d+px').hasMatch(first), isFalse);
+    });
+
+    test('页面背景 CSS 检测：只认 html / body / .lt-chat-bg 的 background', () {
+      final fresh = CustomThemeStore.builtins.firstWhere(
+        (t) => t.id == 'builtin_fresh',
+      );
+      final novel = CustomThemeStore.builtins.firstWhere(
+        (t) => t.id == 'builtin_novel',
+      );
+      final highlight = CustomThemeStore.builtins.firstWhere(
+        (t) => t.id == 'builtin_highlight',
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(
+          CustomThemeStore.sceneBubbleCss,
+        ),
+        isFalse,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(fresh.customCss),
+        isFalse,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(highlight.customCss),
+        isFalse,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(novel.customCss),
+        isTrue,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(
+          'html.lt-chat-bg, body.lt-chat-bg { background-color: #123456; }',
+        ),
+        isTrue,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(
+          'html { background-image: url("data:image/png;base64,AAAA"); }',
+        ),
+        isTrue,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(
+          'body { background: transparent; }',
+        ),
+        isFalse,
+      );
+      expect(
+        AdvancedRendering.themeCssPaintsChatBackground(
+          '/* html { background: red; } */\n'
+          '.lt-message { background: red; }',
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('主题资源重写', () {
@@ -375,6 +552,22 @@ void main() {
       expect(doc, contains('font-size: 16px'));
       expect(doc, contains('.x { color: red; }'));
       expect(AdvancedRendering.cssColor(0xFF112233), contains('17, 34, 51'));
+    });
+
+    test('消息文档锁定 html/body 滚动，主题 CSS 不能再打开气泡滚动条', () {
+      final doc = AdvancedRendering.buildMessageDocument(
+        messageHtml: '<p>气泡内容</p>',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+        themeCss: 'html, body { overflow: auto !important; }',
+      );
+      expect(doc, contains('overflow: hidden !important'));
+      expect(doc, contains('overscroll-behavior: none !important'));
+      // 主题规则在前，锁定规则在后；同样带 !important 时后者胜出。
+      expect(
+        doc.lastIndexOf('overflow: hidden !important'),
+        greaterThan(doc.indexOf('overflow: auto !important')),
+      );
     });
 
     test('气泡 JS 关时 nonce 只放行 App 测高脚本，不放行任意 inline script', () {
@@ -469,6 +662,25 @@ void main() {
         'background': '../secret.png',
       });
       expect(unsafe?.background, isNull);
+    });
+
+    test('richTextCss 可选字段随 copyWith / JSON 往返，默认空串', () {
+      const theme = CustomTheme(
+        id: 't-rich',
+        name: '富文本',
+        customCss: '.lt-message{}',
+        richTextCss: '.lt-rich-quote { color: pink; }',
+      );
+      expect(theme.hasRichTextCss, isTrue);
+      expect(theme.toJson()['richTextCss'], '.lt-rich-quote { color: pink; }');
+      final back = CustomTheme.fromJson(theme.toJson());
+      expect(back?.richTextCss, '.lt-rich-quote { color: pink; }');
+      expect(theme.copyWith().richTextCss, '.lt-rich-quote { color: pink; }');
+      expect(const CustomTheme(id: 't-empty', name: '空').richTextCss, isEmpty);
+      expect(
+        CustomTheme.fromJson({'id': 't-old', 'name': '旧主题'})?.richTextCss,
+        isEmpty,
+      );
     });
 
     test('删除主题会清掉引用它的聊天绑定', () async {

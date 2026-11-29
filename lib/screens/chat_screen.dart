@@ -280,13 +280,17 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _lastErrorAdvanced = false;
 
   /// 已完成消息的 widget 缓存（含 markdown 渲染结果）。
-  /// key 是消息对象本身：内容/身份一变即自然失效；列表结构变化时整体清空。
-  final Map<ChatMessage, Widget> _msgCache = {};
+  /// key 是稳定的消息身份（时间戳 / 角色 / 变体 / 内容指纹），追加消息时
+  /// 不会像对象身份那样把前面所有气泡一起重建。列表结构变化由
+  /// [_syncMessageCache] 按公共前缀只失效受影响的部分。
+  final Map<String, Widget> _msgCache = {};
+
+  /// 上一次 build 时每条消息的稳定 key，用来判断结构 / 内容变化。
+  List<String> _cacheKeys = const <String>[];
 
   /// 分页加载窗口（v0.42.0）：先渲染最近 [_pageSize] 条，上滑到顶再往前加载。
   static const int _pageSize = 200;
   int _visibleCount = _pageSize;
-  int _cacheLen = -1;
   Object? _cacheToken;
 
   /// 高级前端渲染（v0.50.0）：当前聊天绑定的主题 + 已启用的插件片段。
@@ -424,7 +428,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
-      _msgCache.clear();
+      _clearMessageCache();
     });
   }
 
@@ -498,9 +502,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
-      _msgCache.clear();
+      _clearMessageCache();
       ChatIndexCache.instance.invalidate();
-      _cacheLen = -1;
     });
     _locateInitial();
   }
@@ -564,9 +567,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
-      _msgCache.clear();
+      _clearMessageCache();
       ChatIndexCache.instance.invalidate();
-      _cacheLen = -1;
     });
     _locateInitial();
   }
@@ -1288,7 +1290,6 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       _generating = true;
       _followScroll = true;
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _inputCtrl.clear();
@@ -1383,7 +1384,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       _generating = true;
       _followScroll = true;
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -1415,7 +1415,6 @@ class _ChatScreenState extends State<ChatScreen> {
               senderName: m.name,
             ),
           );
-          _msgCache.clear();
           ChatIndexCache.instance.invalidate();
         });
         _save(force: true);
@@ -2155,7 +2154,6 @@ class _ChatScreenState extends State<ChatScreen> {
       _messages[_messages.length - 1] = _prepVariantSlot(_messages.last);
       _generating = true;
       _followScroll = true;
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -2180,7 +2178,6 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages[idx] = _prepVariantSlot(_messages[idx]);
         _generating = true;
         _followScroll = true;
-        _msgCache.clear();
         ChatIndexCache.instance.invalidate();
       });
       _save(force: true);
@@ -2206,7 +2203,6 @@ class _ChatScreenState extends State<ChatScreen> {
             ? failed.copyWith(variantIndex: good)
             : failed.copyWith();
       });
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
       _save(force: true);
       return;
@@ -2226,7 +2222,6 @@ class _ChatScreenState extends State<ChatScreen> {
       );
       _generating = true;
       _followScroll = true;
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -2437,9 +2432,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _ctxHardTrim = false;
       _generating = false; // 生成已取消，立即恢复可发送
       _isContinueGen = false;
-      _msgCache.clear();
+      _clearMessageCache();
       ChatIndexCache.instance.invalidate();
-      _cacheLen = -1;
     });
     _save(force: true);
     _scrollToBottom();
@@ -2480,7 +2474,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         );
       }
-      _msgCache.clear();
+      _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -2961,7 +2955,6 @@ class _ChatScreenState extends State<ChatScreen> {
       if (ok != true || !mounted) return;
       setState(() {
         _messages.addAll(parsed.messages);
-        _msgCache.clear();
         ChatIndexCache.instance.invalidate();
       });
       _save(force: true);
@@ -3488,6 +3481,76 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ------------------------------------------------------------- 构建 --
 
+  /// 稳定的消息身份：同一条消息在流式替换 / 追加 / 重进时保持不变；
+  /// 变体、隐藏、编辑等真正影响气泡内容的变化会得到新 key。
+  /// 末尾带上列表位置，避免两条完全相同的消息共用同一个缓存条目。
+  String _messageStableKey(ChatMessage m, int index) {
+    final sender = m.senderId ?? '';
+    final error = m.error?.hashCode ?? 0;
+    final usage = m.currentVariantUsage;
+    return '${m.timestamp}|${m.role}|$sender|${m.variantIndex}|'
+        '${m.variants.length}|${m.content.length}|${m.content.hashCode}|'
+        '${m.hidden ? 1 : 0}|$error|${m.images.length}|'
+        '${m.senderName ?? ''}|${m.model ?? ''}|'
+        '${m.promptTokens ?? -1}|${m.completionTokens ?? -1}|'
+        '${m.tokensEstimated ? 1 : 0}|${m.cachedPromptTokens ?? -1}|'
+        '${usage?.prompt ?? -1}|${usage?.completion ?? -1}|'
+        '${usage?.estimated == true ? 1 : 0}|$index';
+  }
+
+  void _clearMessageCache() {
+    _msgCache.clear();
+    _cacheKeys = const <String>[];
+  }
+
+  /// 消息列表变化时只失效真正受影响的气泡。
+  ///
+  /// - 纯追加：前面的 index 不变，只失效旧末条（不再 isLast）和本次追加
+  ///   各角色原来的末条（不再 last-of-role，插件挂载可能变）；
+  /// - 中间插入 / 删除 / 编辑 / 切变体：保留公共前缀，从分叉点往后重建。
+  void _syncMessageCache() {
+    final keys = <String>[
+      for (var i = 0; i < _messages.length; i++)
+        _messageStableKey(_messages[i], i),
+    ];
+    final old = _cacheKeys;
+    var common = 0;
+    while (common < old.length &&
+        common < keys.length &&
+        old[common] == keys[common]) {
+      common++;
+    }
+    final appendOnly = old.length < keys.length && common == old.length;
+    if (appendOnly) {
+      if (old.isNotEmpty) {
+        // 旧末条不再是 isLast。
+        _msgCache.remove(old.last);
+        // 本次追加可能同时带 user + assistant；每个角色原来的末条
+        // 都不再是 last-of-role，消息插件挂载可能因此改变。
+        final appendedRoles = <String>{
+          for (var i = old.length; i < _messages.length; i++) _messages[i].role,
+        };
+        for (final role in appendedRoles) {
+          for (var i = old.length - 1; i >= 0; i--) {
+            if (_messages[i].role == role) {
+              _msgCache.remove(old[i]);
+              break;
+            }
+          }
+        }
+      }
+    } else if (common < old.length) {
+      for (var i = common; i < old.length; i++) {
+        _msgCache.remove(old[i]);
+      }
+    }
+    _cacheKeys = keys;
+    if (_msgCache.isNotEmpty) {
+      final live = keys.toSet();
+      _msgCache.removeWhere((key, _) => !live.contains(key));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -3513,21 +3576,17 @@ class _ChatScreenState extends State<ChatScreen> {
       AppSettings.richTextEnabled,
       _theme?.id ?? '',
       _theme?.customCss.hashCode ?? 0,
+      _theme?.richTextCss.hashCode ?? 0,
       _theme?.background ?? '',
       Object.hashAll(_themeAssets.keys),
     );
     if (cacheToken != _cacheToken) {
       _cacheToken = cacheToken;
-      _msgCache.clear();
-      ChatIndexCache.instance.invalidate();
-      _cacheLen = -1;
-    }
-    // 消息集（长度）变化 → 缓存整体失效
-    if (_messages.length != _cacheLen) {
-      _cacheLen = _messages.length;
-      _msgCache.clear();
+      _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     }
+    // 消息集变化：追加只失效末条 / last-of-role，其它情况从分叉点重建。
+    _syncMessageCache();
 
     // 高级前端渲染：有 /chat 挂载或主题脚本时才盖 overlay。
     // 总开关关着时这个条件为 false，聊天页不会多出任何 WebView。
@@ -3547,6 +3606,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final backgroundDataUri = backgroundAsset == null
         ? null
         : _themeAssets[backgroundAsset];
+    final themeCss = _theme?.customCss ?? '';
+    final raster = AdvancedRendering.bytesFromDataUri(backgroundDataUri);
+    // 场景主题的 CSS 只画气泡；没有页面背景 CSS 时不要再开整页 WebView。
+    final needCssLayer = AdvancedRendering.themeCssPaintsChatBackground(
+      themeCss,
+    );
     final media = MediaQuery.of(context);
     // 浮动输入栏实测前用保守估计；测到后列表留白与插件 inset 一起更新。
     final composerReserve =
@@ -3658,58 +3723,52 @@ class _ChatScreenState extends State<ChatScreen> {
             if (showChatBackground)
               Positioned.fill(
                 child: IgnorePointer(
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final themeCss = _theme!.customCss;
-                      final raster = AdvancedRendering.bytesFromDataUri(
-                        backgroundDataUri,
-                      );
-                      // 位图背景用 Flutter 铺满，不依赖 Android WebView 的文档高度。
-                      // 只有纯 CSS 背景（或主题 CSS 可能改底色）时才再盖一层 WebView。
-                      final needCssLayer = themeCss.trim().isNotEmpty;
-                      return Stack(
-                        fit: StackFit.expand,
-                        children: [
-                          Positioned.fill(
-                            child: ColoredBox(
-                              color: Theme.of(context).scaffoldBackgroundColor,
-                            ),
+                  child: RepaintBoundary(
+                    child: Stack(
+                      fit: StackFit.expand,
+                      children: [
+                        Positioned.fill(
+                          child: ColoredBox(
+                            color: Theme.of(context).scaffoldBackgroundColor,
                           ),
-                          if (raster != null && raster.isNotEmpty)
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  image: DecorationImage(
-                                    image: MemoryImage(raster),
-                                    fit: BoxFit.cover,
-                                    alignment: Alignment.center,
-                                  ),
+                        ),
+                        // 场景 JPEG 仍由 Flutter 铺满；只有主题 CSS 真的在画
+                        // html / body / .lt-chat-bg 时才叠一层 CSS WebView。
+                        if (raster != null && raster.isNotEmpty)
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                image: DecorationImage(
+                                  image: MemoryImage(raster),
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.center,
                                 ),
                               ),
                             ),
-                          if (needCssLayer || raster == null)
-                            Positioned.fill(
-                              child: HtmlPluginView(
-                                document:
-                                    AdvancedRendering.buildChatBackgroundDocument(
-                                      themeCss: themeCss,
-                                      // 位图已由 Flutter 铺满：不要再让短 WebView 画一遍图。
-                                      backgroundDataUri: raster == null
-                                          ? backgroundDataUri
-                                          : null,
-                                      assetDataUris: _themeAssets,
-                                      minHeightPx: constraints.maxHeight,
-                                      textColor: AdvancedRendering.cssColor(
-                                        scheme.onSurface.toARGB32(),
-                                      ),
+                          ),
+                        if (needCssLayer)
+                          Positioned.fill(
+                            child: HtmlPluginView(
+                              // 文档不含视口像素高度，CSS / URI 不变时
+                              // HtmlPluginView 不会重新 loadHtmlString。
+                              document:
+                                  AdvancedRendering.buildChatBackgroundDocument(
+                                    themeCss: themeCss,
+                                    // 位图已由 Flutter 铺满：不要再让短 WebView 画一遍图。
+                                    backgroundDataUri: raster == null
+                                        ? backgroundDataUri
+                                        : null,
+                                    assetDataUris: _themeAssets,
+                                    textColor: AdvancedRendering.cssColor(
+                                      scheme.onSurface.toARGB32(),
                                     ),
-                                enableJs: false,
-                                fill: true,
-                              ),
+                                  ),
+                              enableJs: false,
+                              fill: true,
                             ),
-                        ],
-                      );
-                    },
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               )
@@ -3765,10 +3824,11 @@ class _ChatScreenState extends State<ChatScreen> {
                             i == _messages.length - 1 &&
                             m.role == 'assistant';
                         if (streaming) return _buildMessage(scheme, m, i);
-                        final cached = _msgCache[m];
+                        final cacheKey = _messageStableKey(m, i);
+                        final cached = _msgCache[cacheKey];
                         if (cached != null) return cached;
                         final w = _buildMessage(scheme, m, i);
-                        _msgCache[m] = w;
+                        _msgCache[cacheKey] = w;
                         return w;
                       },
                     );
@@ -3845,6 +3905,7 @@ class _ChatScreenState extends State<ChatScreen> {
     bool isLast, {
     required String text,
     required bool htmlBody,
+    required int index,
   }) {
     final isUser = m.role == 'user';
     final richStyle = TextStyle(
@@ -3853,17 +3914,25 @@ class _ChatScreenState extends State<ChatScreen> {
       color: scheme.onSurface,
     );
     if (htmlBody) {
-      final rendered = AdvancedRendering.looksLikeHtml(text)
-          ? text
-          : AdvancedRendering.escapePlainTextAsHtml(text);
+      final stableKey = _messageStableKey(m, index);
+      // 真实 HTML 原样保留；纯文本按「富文本开关」转成同款语义 HTML。
+      // 流式末条不会走到这里（_shouldUseHtmlBody 提前返回 false）。
+      final rendered = AdvancedRendering.messageBodyHtml(
+        text,
+        richTextEnabled: AppSettings.richTextEnabled,
+      );
       final userBackground = Color.alphaBlend(
         scheme.primary.withValues(alpha: 0.10),
         scheme.surface,
       );
       return HtmlMessageView(
+        // 稳定 key：父级重建 / 缓存命中时复用同一个 WebView State 和实测高度。
+        key: ValueKey('html-$stableKey'),
+        heightCacheKey: stableKey,
         html: rendered,
         role: isUser ? 'user' : 'assistant',
         themeCss: _theme?.customCss ?? '',
+        themeRichTextCss: _theme?.richTextCss ?? '',
         assetDataUris: _themeAssets,
         enableJs: AdvancedRendering.shouldEnableMessageJs(
           advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
@@ -3875,6 +3944,8 @@ class _ChatScreenState extends State<ChatScreen> {
         surfaceColor: scheme.surface,
         primaryColor: scheme.primary,
         outlineColor: scheme.outline,
+        onSurfaceVariantColor: scheme.onSurfaceVariant,
+        surfaceContainerHighestColor: scheme.surfaceContainerHighest,
         userBackgroundColor: userBackground,
         assistantBackgroundColor: scheme.surface,
         hasBackground: _theme?.hasBackground == true,
@@ -4054,6 +4125,7 @@ class _ChatScreenState extends State<ChatScreen> {
               isLast,
               text: messageText,
               htmlBody: htmlBody,
+              index: index,
             ),
             for (final fragment in _messageMountsFor(m, index, atStart: false))
               _buildBubbleMount(fragment, atStart: false),
@@ -4252,13 +4324,15 @@ class _ChatScreenState extends State<ChatScreen> {
     );
 
     // v0.47.0：新消息轻轻浮现——只在最新一条上做，历史消息滚回来不重播。
-    if (isLast && AppSettings.chatAnimations) {
-      return _MessageEntrance(
-        key: ValueKey('enter-${m.timestamp}-$index-${m.variantIndex}'),
-        child: bubbleWithMeta,
-      );
-    }
-    return bubbleWithMeta;
+    final Widget messageWidget = isLast && AppSettings.chatAnimations
+        ? _MessageEntrance(
+            key: ValueKey('enter-${m.timestamp}-$index-${m.variantIndex}'),
+            child: bubbleWithMeta,
+          )
+        : bubbleWithMeta;
+    // 每条消息独立成层：滚动时其它气泡 / 背景的 repaint 不会带着
+    // WebView 一起重绘。
+    return RepaintBoundary(child: messageWidget);
   }
 
   /// 群里取发言者名字，单聊取角色名（小说模式的段落标签用）。
@@ -4421,7 +4495,6 @@ class _ChatScreenState extends State<ChatScreen> {
     final before = _messages[index].hidden;
     setState(() {
       _messages[index] = _messages[index].copyWith(hidden: !before);
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -4460,7 +4533,6 @@ class _ChatScreenState extends State<ChatScreen> {
       } else {
         _messages.remove(removed);
       }
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -4504,7 +4576,6 @@ class _ChatScreenState extends State<ChatScreen> {
         end++;
       }
       if (end > index) _messages.removeRange(index, end);
-      _msgCache.clear();
       ChatIndexCache.instance.invalidate();
     });
     _save(force: true);
@@ -4548,13 +4619,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _messages = List<ChatMessage>.of(batch.messages);
         _summary = batch.summary;
         _hitStats = batch.hitStats;
-        _msgCache.clear();
         ChatIndexCache.instance.invalidate();
       });
     } else {
       setState(() {
         _messages = insertMessages(_messages, batch.insertAt, batch.messages);
-        _msgCache.clear();
         ChatIndexCache.instance.invalidate();
       });
     }

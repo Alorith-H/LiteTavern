@@ -38,9 +38,9 @@ class _HtmlPluginViewState extends State<HtmlPluginView> {
         widget.enableJs ? JavaScriptMode.unrestricted : JavaScriptMode.disabled,
       )
       ..setBackgroundColor(Colors.transparent)
-      ..setNavigationDelegate(NavigationDelegate(
-        onNavigationRequest: _guardNavigation,
-      ));
+      ..setNavigationDelegate(
+        NavigationDelegate(onNavigationRequest: _guardNavigation),
+      );
     controller.loadHtmlString(widget.document);
     return controller;
   }
@@ -58,6 +58,8 @@ class _HtmlPluginViewState extends State<HtmlPluginView> {
   @override
   void didUpdateWidget(covariant HtmlPluginView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // 聊天背景文档只由 CSS / URI 决定（不含视口像素高度），所以这里的
+    // 字符串比较就是「有意义的内容有没有变」；布局 / 流式刷新不会重载。
     if (oldWidget.document != widget.document ||
         oldWidget.enableJs != widget.enableJs) {
       _controller.setJavaScriptMode(
@@ -114,31 +116,31 @@ class ChatHtmlOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final children = <Widget>[];
     final activeTheme = theme;
-    if (activeTheme != null &&
-        activeTheme.hasJs &&
-        themeJsEnabled) {
+    if (activeTheme != null && activeTheme.hasJs && themeJsEnabled) {
       final document = AdvancedRendering.buildThemeDocument(
         themeCss: activeTheme.customCss,
         themeJs: activeTheme.customJs,
         textColor: AdvancedRendering.cssColor(textColor.toARGB32()),
         backgroundColor: 'transparent',
       );
-      children.add(Positioned(
-        left: 0,
-        top: 0,
-        width: 1,
-        height: 1,
-        child: IgnorePointer(
-          child: Opacity(
-            opacity: 0.01,
-            child: HtmlPluginView(
-              document: document,
-              enableJs: true,
-              height: 1,
+      children.add(
+        Positioned(
+          left: 0,
+          top: 0,
+          width: 1,
+          height: 1,
+          child: IgnorePointer(
+            child: Opacity(
+              opacity: 0.01,
+              child: HtmlPluginView(
+                document: document,
+                enableJs: true,
+                height: 1,
+              ),
             ),
           ),
         ),
-      ));
+      );
     }
 
     var headCursor = 0.0;
@@ -148,69 +150,79 @@ class ChatHtmlOverlay extends StatelessWidget {
       final surface = fragment.mount.surface;
       final height = fragment.height;
       if (fragment.fullscreen) {
-        children.add(Positioned.fill(
-          child: HtmlPluginView(
-            document: fragment.document,
-            enableJs: true,
-            fill: true,
+        children.add(
+          Positioned.fill(
+            child: HtmlPluginView(
+              document: fragment.document,
+              enableJs: true,
+              fill: true,
+            ),
           ),
-        ));
+        );
         continue;
       }
       switch (surface) {
         case '/chat/head/start':
         case '/chat/head/end':
-          children.add(Positioned(
-            left: 0,
-            right: 0,
-            top: headCursor,
-            height: height,
-            child: HtmlPluginView(
-              document: fragment.document,
-              enableJs: true,
+          children.add(
+            Positioned(
+              left: 0,
+              right: 0,
+              top: headCursor,
               height: height,
+              child: HtmlPluginView(
+                document: fragment.document,
+                enableJs: true,
+                height: height,
+              ),
             ),
-          ));
+          );
           headCursor += height;
         case '/chat/body/start':
           final top = headCursor > bodyTopCursor ? headCursor : bodyTopCursor;
-          children.add(Positioned(
-            left: 0,
-            right: 0,
-            top: top,
-            height: height,
-            child: HtmlPluginView(
-              document: fragment.document,
-              enableJs: true,
+          children.add(
+            Positioned(
+              left: 0,
+              right: 0,
+              top: top,
               height: height,
+              child: HtmlPluginView(
+                document: fragment.document,
+                enableJs: true,
+                height: height,
+              ),
             ),
-          ));
+          );
           bodyTopCursor = top + height;
         case '/chat/body/end':
-          children.add(Positioned(
-            left: 0,
-            right: 0,
-            bottom: bottomCursor,
-            height: height,
-            child: HtmlPluginView(
-              document: fragment.document,
-              enableJs: true,
+          children.add(
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: bottomCursor,
               height: height,
+              child: HtmlPluginView(
+                document: fragment.document,
+                enableJs: true,
+                height: height,
+              ),
             ),
-          ));
+          );
           bottomCursor += height;
         case '/chat':
-          children.add(Positioned(
-            left: 0,
-            right: 0,
-            bottom: bottomCursor,
-            height: height,
-            child: HtmlPluginView(
-              document: fragment.document,
-              enableJs: true,
+          children.add(
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: bottomCursor,
               height: height,
+              child: HtmlPluginView(
+                document: fragment.document,
+                enableJs: true,
+                height: height,
+              ),
             ),
-          ));
+          );
           bottomCursor += height;
         default:
           break;

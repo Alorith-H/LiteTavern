@@ -17,6 +17,11 @@ class CustomTheme {
   final String customCss;
   final String customJs;
 
+  /// 主题自带的富文本样式（可选）。为空时使用 App 的默认 `.lt-rich-*`
+  /// 样式；非空时注入在默认富文本层之后覆盖它。与 [customCss] 分开，
+  /// 气泡 / 背景与富文本可以各自独立定制。
+  final String richTextCss;
+
   /// 主题资源目录内的相对路径，例如 `background.png` 或 `assets/bg.webp`。
   /// 为 null 表示没有选中聊天背景图；主题 CSS 仍可引用 `assets/**`。
   final String? background;
@@ -34,6 +39,7 @@ class CustomTheme {
     required this.name,
     this.customCss = '',
     this.customJs = '',
+    this.richTextCss = '',
     this.background,
     this.builtIn = false,
     this.bundledAsset,
@@ -41,6 +47,7 @@ class CustomTheme {
 
   bool get hasCss => customCss.trim().isNotEmpty;
   bool get hasJs => customJs.trim().isNotEmpty;
+  bool get hasRichTextCss => richTextCss.trim().isNotEmpty;
   bool get hasBackground => (background ?? '').trim().isNotEmpty;
   bool get isBuiltIn => builtIn;
 
@@ -51,6 +58,7 @@ class CustomTheme {
     String? name,
     String? customCss,
     String? customJs,
+    String? richTextCss,
     Object? background = _unsetBackground,
     bool? builtIn,
     Object? bundledAsset = _unsetBackground,
@@ -59,6 +67,7 @@ class CustomTheme {
     name: name ?? this.name,
     customCss: customCss ?? this.customCss,
     customJs: customJs ?? this.customJs,
+    richTextCss: richTextCss ?? this.richTextCss,
     background: identical(background, _unsetBackground)
         ? this.background
         : background as String?,
@@ -73,6 +82,7 @@ class CustomTheme {
     'name': name,
     'customCss': customCss,
     'customJs': customJs,
+    'richTextCss': richTextCss,
     'background': background,
   };
 
@@ -91,6 +101,7 @@ class CustomTheme {
       name: name.isEmpty ? id : name,
       customCss: (raw['customCss'] ?? raw['css'] ?? '').toString(),
       customJs: (raw['customJs'] ?? raw['js'] ?? '').toString(),
+      richTextCss: (raw['richTextCss'] ?? raw['richCss'] ?? '').toString(),
       background: background,
     );
   }

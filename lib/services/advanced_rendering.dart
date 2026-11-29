@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'rich_text.dart';
+
 /// 高级前端渲染（v0.50.0）的纯 Dart 决策与文档拼装。
 ///
 /// 这里不碰 Widget / WebView，方便在 VM 测试里验证：
@@ -98,6 +100,138 @@ class AdvancedRendering {
         .replaceAll('\r', '\n')
         .replaceAll('\n', '<br>');
   }
+
+  /// 富文本 / Markdown → 带命名空间的 HTML 片段。
+  ///
+  /// 高级前端渲染把纯文本交给 WebView 时，主题 CSS 只会画气泡壳；正文仍需
+  /// 按 v0.47 的 [parseRichText] 排出来（强调、动作、台词、引用、列表、
+  /// 代码、表格、链接）。这里逐块转换，所有文本节点都先转义，代码块里的
+  /// `a < b` 不会变成标签；样式类统一用 `lt-rich-*`，与气泡 / 背景 CSS 分层。
+  static String richTextToHtml(String text) {
+    final blocks = parseRichText(text);
+    final out = StringBuffer();
+    for (final block in blocks) {
+      out.write(_richBlockToHtml(block));
+    }
+    return out.toString();
+  }
+
+  /// 气泡正文的最终 HTML：真实 HTML 原样保留，纯文本按设置走富文本或转义。
+  ///
+  /// - [looksLikeHtml] 为 true：绝不跑 `parseRichText`，避免破坏用户 HTML；
+  /// - 富文本开关开：`richTextToHtml`（语义标签 + `.lt-rich-*`）；
+  /// - 关：沿用 [escapePlainTextAsHtml]（转义 + `<br>`）。
+  static String messageBodyHtml(String text, {required bool richTextEnabled}) {
+    if (looksLikeHtml(text)) return text;
+    if (richTextEnabled) return richTextToHtml(text);
+    return escapePlainTextAsHtml(text);
+  }
+
+  static String _richBlockToHtml(RichBlock block) {
+    switch (block.type) {
+      case RichBlockType.heading:
+        final level = block.level.clamp(1, 6);
+        return '<div class="lt-rich-block lt-rich-heading lt-rich-h$level">'
+            '${_richSpansToHtml(block.spans)}</div>';
+      case RichBlockType.codeBlock:
+        return '<pre class="lt-rich-block lt-rich-code"><code>'
+            '${_escapeHtml(block.code)}</code></pre>';
+      case RichBlockType.quote:
+        return '<div class="lt-rich-block lt-rich-quote">'
+            '${_richSpansToHtml(block.spans)}</div>';
+      case RichBlockType.bullet:
+        final indent = block.level < 0 ? 0 : block.level * 12;
+        return '<div class="lt-rich-block lt-rich-bullet" '
+            'style="--lt-rich-indent: ${indent}px">'
+            '<span class="lt-rich-marker">•</span>'
+            '<span class="lt-rich-text">'
+            '${_richSpansToHtml(block.spans)}</span></div>';
+      case RichBlockType.numbered:
+        final indent = block.level < 0 ? 0 : block.level * 12;
+        return '<div class="lt-rich-block lt-rich-numbered" '
+            'style="--lt-rich-indent: ${indent}px">'
+            '<span class="lt-rich-marker">${_escapeHtml(block.prefix)}.</span>'
+            '<span class="lt-rich-text">'
+            '${_richSpansToHtml(block.spans)}</span></div>';
+      case RichBlockType.divider:
+        return '<div class="lt-rich-block lt-rich-divider"></div>';
+      case RichBlockType.table:
+        return _richTableToHtml(block);
+      case RichBlockType.paragraph:
+        return '<div class="lt-rich-block lt-rich-p">'
+            '${_richSpansToHtml(block.spans)}</div>';
+    }
+  }
+
+  static String _richSpansToHtml(List<RichSpan> spans) {
+    final out = StringBuffer();
+    for (final span in spans) {
+      out.write(_richSpanToHtml(span));
+    }
+    return out.toString();
+  }
+
+  static String _richSpanToHtml(RichSpan span) {
+    final classes = <String>[];
+    if (span.bold) classes.add('lt-rich-bold');
+    if (span.italic) classes.add('lt-rich-action');
+    if (span.dialogue) classes.add('lt-rich-dialogue');
+    if (span.strike) classes.add('lt-rich-strike');
+    if (span.code) classes.add('lt-rich-code-inline');
+    final href = span.url == null ? null : _safeHttpUrl(span.url!);
+    if (span.url != null) classes.add('lt-rich-link');
+
+    final content = _escapeHtml(
+      span.text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
+    ).replaceAll('\n', '<br>');
+    final classAttr = classes.isEmpty ? '' : ' class="${classes.join(' ')}"';
+    if (href != null) {
+      return '<a$classAttr href="${_escapeHtml(href)}">$content</a>';
+    }
+    // 非 http(s) 链接（javascript: / file: / intent: 等）只保留样式，
+    // 不生成可导航的 href；WebView 的导航守卫也不会放行。
+    if (classes.isEmpty) return content;
+    return '<span$classAttr>$content</span>';
+  }
+
+  static String _richTableToHtml(RichBlock block) {
+    final rows = StringBuffer();
+    for (var r = 0; r < block.rows.length; r++) {
+      final header = r == 0;
+      rows.write(
+        '<tr class="lt-rich-tr${header ? ' lt-rich-tr-header' : ''}">',
+      );
+      for (final span in block.rows[r]) {
+        final tag = header ? 'th' : 'td';
+        final cls = header ? 'lt-rich-th' : 'lt-rich-td';
+        rows.write('<$tag class="$cls">');
+        rows.write(_richSpanToHtml(header ? span.boldCopy() : span));
+        rows.write('</$tag>');
+      }
+      rows.write('</tr>');
+    }
+    return '<table class="lt-rich-block lt-rich-table"><tbody>'
+        '$rows</tbody></table>';
+  }
+
+  /// 链接只允许 http / https；其余 scheme 保留文字样式但不生成 href。
+  static String? _safeHttpUrl(String raw) {
+    final value = raw.trim();
+    if (value.isEmpty) return null;
+    final uri = Uri.tryParse(value);
+    if (uri == null || !uri.hasScheme) return null;
+    final scheme = uri.scheme.toLowerCase();
+    if (scheme != 'http' && scheme != 'https') return null;
+    return value;
+  }
+
+  /// HTML 文本节点 / 属性值转义。引号也转，防止属性提前闭合。
+  static String _escapeHtml(String text) => text
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
 
   /// 气泡内 JS 必须同时满足：总开关开 + 气泡 JS 开关开。
   static bool shouldEnableMessageJs({
@@ -286,7 +420,10 @@ class AdvancedRendering {
   ///
   /// [bodyHtml] 是原始内容（消息 HTML 或插件片段），[themeCss] 是用户主题 CSS。
   /// [defaultCss] 是内置默认样式（例如默认气泡），一定在 [themeCss] 之前，
-  /// 方便主题覆盖；[extraCssVariables] 用于 `--lt-*` 变量。
+  /// 方便主题覆盖；[richTextCss] 是默认富文本样式，在主题气泡 CSS **之后**
+  /// 注入，避免 `sceneBubbleCss` / `.lt-message p` 误伤 `.lt-rich-*`；
+  /// [themeRichTextCss] 是主题自带的富文本样式，最后注入，可覆盖默认。
+  /// [extraCssVariables] 用于 `--lt-*` 变量。
   static String buildDocument({
     required String bodyHtml,
     required String textColor,
@@ -294,12 +431,15 @@ class AdvancedRendering {
     double fontSize = 15,
     String themeCss = '',
     String defaultCss = '',
+    String richTextCss = '',
+    String themeRichTextCss = '',
     bool allowScripts = false,
     String? scriptNonce,
     String extraBodyHtml = '',
     Map<String, String> extraCssVariables = const {},
     String bodyClass = 'lt-html-body',
     String htmlClass = '',
+    bool lockPageScroll = false,
   }) {
     final csp = contentSecurityPolicy(
       allowScripts: allowScripts,
@@ -312,6 +452,8 @@ class AdvancedRendering {
     });
     final defaults = defaultCss.trim();
     final theme = themeCss.trim();
+    final rich = richTextCss.trim();
+    final themeRich = themeRichTextCss.trim();
     return '''
 <!DOCTYPE html>
 <html lang="zh-CN"${htmlClass.isEmpty ? '' : ' class="$htmlClass"'}>
@@ -347,6 +489,9 @@ ${vars.toString().trimRight()}
   a { color: inherit; text-decoration: underline; }
 ${defaults.isEmpty ? '' : '  /* ---- 默认样式（主题 CSS 之前，可被覆盖） ---- */\n$defaults\n'}
 ${theme.isEmpty ? '' : '  /* ---- 当前聊天主题 CSS ---- */\n$theme\n'}
+${rich.isEmpty ? '' : '  /* ---- 默认富文本样式（独立层，晚于主题气泡 CSS） ---- */\n$rich\n'}
+${themeRich.isEmpty ? '' : '  /* ---- 主题富文本样式（覆盖默认富文本） ---- */\n$themeRich\n'}
+${lockPageScroll ? '  /* 气泡文档不允许自己滚动：滚动只归外层消息列表。 */\n  html, body {\n    overflow: hidden !important;\n    overscroll-behavior: none !important;\n  }\n' : ''}
 </style>
 </head>
 <body class="$bodyClass">
@@ -380,6 +525,96 @@ $extraBodyHtml
   }
 ''';
 
+  /// 默认富文本样式：复刻 [RichMessageText] 的层次。
+  ///
+  /// 这是独立于气泡 / 背景 CSS 的一层，注入在主题气泡 CSS 之后；所有规则都
+  /// 用 `.lt-rich-*` 命名空间，主题里的 `.lt-message p` / `blockquote` /
+  /// `sceneBubbleCss` 不会误伤。主题若自带富文本 CSS，会再往后覆盖这一层。
+  static String buildDefaultRichTextCss() => '''
+  .lt-rich-block { margin: 6px 0 0; }
+  .lt-rich-block:first-child { margin-top: 0; }
+  .lt-rich-p { color: var(--lt-text); }
+  .lt-rich-bold { font-weight: 600; }
+  .lt-rich-dialogue { color: var(--lt-primary); }
+  .lt-rich-action {
+    font-style: italic;
+    color: var(--lt-on-variant, var(--lt-text));
+  }
+  .lt-rich-strike { text-decoration: line-through; }
+  .lt-rich-code-inline {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.93em;
+    background: var(--lt-inline-code-bg, var(--lt-surface));
+    border-radius: 3px;
+    padding: 0 2px;
+  }
+  .lt-rich-link { color: var(--lt-primary); text-decoration: underline; }
+  .lt-rich-quote {
+    padding-left: 10px;
+    border-left: 3px solid var(--lt-quote-bar, var(--lt-primary));
+    color: var(--lt-on-variant, var(--lt-text));
+  }
+  .lt-rich-bullet, .lt-rich-numbered {
+    display: flex;
+    align-items: flex-start;
+    margin-left: var(--lt-rich-indent, 0px);
+  }
+  .lt-rich-marker {
+    flex: 0 0 18px;
+    width: 18px;
+    color: var(--lt-primary);
+  }
+  .lt-rich-numbered .lt-rich-marker { flex-basis: 24px; width: 24px; }
+  .lt-rich-text { flex: 1 1 auto; min-width: 0; }
+  .lt-rich-code {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--lt-code-border, var(--lt-outline));
+    border-radius: 8px;
+    background: var(--lt-code-bg, var(--lt-surface));
+    color: var(--lt-text);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.9em;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .lt-rich-code code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    white-space: inherit;
+  }
+  .lt-rich-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.93em;
+  }
+  .lt-rich-table th, .lt-rich-table td {
+    padding: 5px 4px;
+    text-align: left;
+    vertical-align: top;
+    border-bottom: 0.6px solid
+      var(--lt-table-row-divider, var(--lt-outline));
+  }
+  .lt-rich-th {
+    background: var(--lt-table-header, var(--lt-surface));
+    font-weight: 600;
+  }
+  .lt-rich-divider {
+    height: 0;
+    border-top: 0.6px solid var(--lt-outline);
+  }
+  .lt-rich-heading { font-weight: 700; line-height: 1.35; }
+  .lt-rich-h1 { font-size: 1.42em; }
+  .lt-rich-h2 { font-size: 1.26em; }
+  .lt-rich-h3 { font-size: 1.14em; }
+  .lt-rich-h4, .lt-rich-h5, .lt-rich-h6 { font-size: 1.06em; }
+''';
+
   /// 气泡消息文档快捷入口。
   ///
   /// 文档本身 transparent，气泡底色由 `.lt-message.lt-user` /
@@ -395,14 +630,21 @@ $extraBodyHtml
     String? surfaceColor,
     String? primaryColor,
     String? outlineColor,
+    String? onSurfaceVariantColor,
+    String? surfaceContainerHighestColor,
     String? userBackgroundColor,
     String? assistantBackgroundColor,
     Map<String, String> assetDataUris = const {},
     bool hasBackground = false,
+    String themeRichTextCss = '',
+    String themeRichCss = '',
+    String richTextCss = '',
   }) {
     final safeRole = role == 'user' ? 'user' : 'assistant';
     final surface = surfaceColor ?? backgroundColor;
     final primary = primaryColor ?? textColor;
+    final onVariant = onSurfaceVariantColor ?? textColor;
+    final containerHighest = surfaceContainerHighestColor ?? surface;
     var outline = outlineColor ?? 'rgba(128, 128, 128, 0.24)';
     var userBg = userBackgroundColor ?? surface;
     var assistantBg = assistantBackgroundColor ?? surface;
@@ -414,6 +656,12 @@ $extraBodyHtml
     }
     final nonce = newScriptNonce();
     final rewrittenCss = rewriteCssAssetUrls(themeCss, assetDataUris);
+    // `richTextCss` / `themeRichCss` 是主题富文本样式的兼容别名；都传时以
+    // `themeRichTextCss` 为准。默认富文本层始终独立注入。
+    final themeRich = themeRichTextCss.trim().isNotEmpty
+        ? themeRichTextCss
+        : (themeRichCss.trim().isNotEmpty ? themeRichCss : richTextCss);
+    final rewrittenThemeRich = rewriteCssAssetUrls(themeRich, assetDataUris);
     return buildDocument(
       bodyHtml:
           '<div class="lt-message lt-$safeRole">$messageHtml</div>\n'
@@ -424,6 +672,8 @@ $extraBodyHtml
       fontSize: fontSize,
       themeCss: rewrittenCss,
       defaultCss: buildDefaultBubbleCss(),
+      richTextCss: buildDefaultRichTextCss(),
+      themeRichTextCss: rewrittenThemeRich,
       allowScripts: allowScripts,
       scriptNonce: nonce,
       extraCssVariables: {
@@ -431,12 +681,86 @@ $extraBodyHtml
         '--lt-surface': surface,
         '--lt-primary': primary,
         '--lt-outline': outline,
+        '--lt-on-variant': onVariant,
+        '--lt-code-bg': applyCssAlpha(containerHighest, 0.7),
+        '--lt-inline-code-bg': containerHighest,
+        '--lt-code-border': applyCssAlpha(outline, 0.4),
+        '--lt-table-header': applyCssAlpha(containerHighest, 0.5),
+        '--lt-table-row-divider': applyCssAlpha(outline, 0.5),
+        '--lt-quote-bar': applyCssAlpha(primary, 0.5),
         '--lt-user-bg': userBg,
         '--lt-assistant-bg': assistantBg,
         '--lt-wash-base': hasBackground ? 'transparent' : surface,
       },
       bodyClass: 'lt-html-body lt-message-body',
+      lockPageScroll: true,
     );
+  }
+
+  /// 主题 CSS 是否真的在画「页面」背景（html / body / .lt-chat-bg）。
+  ///
+  /// 只检查真正命中选择器的 `background*` 声明；`.lt-message` 气泡规则、
+  /// 注释、`transparent` / `none` 这类空值都不算。场景主题共用的
+  /// `CustomThemeStore.sceneBubbleCss` 只画气泡，因此不会触发整页 WebView。
+  static bool themeCssPaintsChatBackground(String css) {
+    if (css.trim().isEmpty) return false;
+    // 先去掉注释，避免注释里的示例规则被当成真的声明。
+    final clean = css.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ' ');
+    final rule = RegExp(r'([^{}]+)\{([^{}]*)\}');
+    final declaration = RegExp(
+      r'(?:^|;)\s*background(?:-color|-image|-repeat|-position|-size|-attachment|-clip|-origin)?\s*:\s*([^;}]*)',
+      caseSensitive: false,
+    );
+    for (final match in rule.allMatches(clean)) {
+      final selector = match.group(1) ?? '';
+      final body = match.group(2) ?? '';
+      if (!_selectorPaintsChatPage(selector)) continue;
+      for (final decl in declaration.allMatches(body)) {
+        final value = (decl.group(1) ?? '').trim();
+        if (!_isMeaningfulBackgroundValue(value)) continue;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// 选择器里是否至少有一项落在聊天背景页（html / body / .lt-chat-bg）。
+  /// 支持逗号列表、`html.lt-chat-bg`、`:root` 与后代 / 伪类写法。
+  static bool _selectorPaintsChatPage(String selectorGroup) {
+    for (final raw in selectorGroup.split(',')) {
+      final selector = raw.trim();
+      if (selector.isEmpty) continue;
+      if (_chatPageSelector.hasMatch(selector)) return true;
+    }
+    return false;
+  }
+
+  static final RegExp _chatPageSelector = RegExp(
+    r'(?:^|[\s>+~,(])(?:html|body)(?=$|[\s.#:\[\]>+~,)]|:)'
+    r'|(?:^|[\s>+~,(])\.lt-chat-bg(?![-\w])'
+    r'|(?:^|[\s>+~,(]):root(?=$|[\s.#:\[\]>+~,)])',
+    caseSensitive: false,
+  );
+
+  static bool _isMeaningfulBackgroundValue(String raw) {
+    var value = raw
+        .replaceAll(RegExp(r'!\s*important\s*$', caseSensitive: false), '')
+        .trim()
+        .toLowerCase();
+    if (value.isEmpty) return false;
+    if (value.contains('url(')) return true;
+    // `background: transparent;` / `background-image: none;` 不画任何东西。
+    value = value.replaceAll(RegExp(r'\s+'), ' ');
+    const noop = {
+      'transparent',
+      'none',
+      'initial',
+      'inherit',
+      'unset',
+      'revert',
+      'revert-layer',
+    };
+    return !noop.contains(value);
   }
 
   /// 聊天背景层文档：html / body 都带 `lt-chat-bg`，背景完全由主题 CSS 决定。
@@ -448,12 +772,8 @@ $extraBodyHtml
     String? backgroundDataUri,
     String textColor = '#000000',
     Map<String, String> assetDataUris = const {},
-    double? minHeightPx,
   }) {
     final rewrittenCss = rewriteCssAssetUrls(themeCss, assetDataUris);
-    final minHeight = (minHeightPx != null && minHeightPx > 0)
-        ? '${minHeightPx.round()}px'
-        : '100%';
     final imageRule = backgroundDataUri != null && backgroundDataUri.isNotEmpty
         ? '  html.lt-chat-bg, body.lt-chat-bg {\n'
               '    background-image: url("$backgroundDataUri");\n'
@@ -462,22 +782,19 @@ $extraBodyHtml
               '    background-repeat: no-repeat;\n'
               '  }\n'
         : '';
-    final defaultCss =
-        '''
+    final defaultCss = '''
   html.lt-chat-bg, body.lt-chat-bg {
     margin: 0;
     padding: 0;
     width: 100%;
-    height: $minHeight;
-    min-height: $minHeight;
+    height: 100%;
+    min-height: 100%;
     background-color: transparent;
     background-attachment: fixed;
   }
 $imageRule''';
     return buildDocument(
-      bodyHtml: minHeightPx != null && minHeightPx > 0
-          ? '<div style="width:100%;min-height:${minHeightPx.round()}px"></div>'
-          : '',
+      bodyHtml: '',
       textColor: textColor,
       backgroundColor: 'transparent',
       fontSize: 13,
