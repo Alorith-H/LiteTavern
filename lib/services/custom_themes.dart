@@ -1,68 +1,97 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/services.dart';
 
 import 'storage.dart';
 
-/// 用户自建主题（v0.50.0）：一段自定义 CSS + 可选 JS。
+/// 用户自建主题（v0.50.0）：一段自定义 CSS + 可选 JS + 可选聊天背景图。
 ///
 /// 主题本身只是数据，不会自动生效；必须先绑定到某段聊天，且
-/// AppSettings.advancedRenderingEnabled 打开，CSS 才会注入气泡 / 插件文档。
+/// AppSettings.advancedRenderingEnabled 打开，CSS 才会注入气泡 / 插件文档 /
+/// 聊天背景层。
 class CustomTheme {
   final String id;
   final String name;
   final String customCss;
   final String customJs;
 
+  /// 主题资源目录内的相对路径，例如 `background.png` 或 `assets/bg.webp`。
+  /// 为 null 表示没有选中聊天背景图；主题 CSS 仍可引用 `assets/**`。
+  final String? background;
+
   /// 内置预设：只读、不可覆盖 / 删除；复制成新主题后才是普通用户主题。
   final bool builtIn;
+
+  /// 内置主题指向 Flutter asset bundle 的背景图（例如
+  /// `assets/chat_backgrounds/library.jpg`）。只存在于只读预设的内存对象里，
+  /// 不写进 JSON；复制成用户主题后必须清空，改为从磁盘资源目录读取。
+  final String? bundledAsset;
 
   const CustomTheme({
     required this.id,
     required this.name,
     this.customCss = '',
     this.customJs = '',
+    this.background,
     this.builtIn = false,
+    this.bundledAsset,
   });
 
   bool get hasCss => customCss.trim().isNotEmpty;
   bool get hasJs => customJs.trim().isNotEmpty;
+  bool get hasBackground => (background ?? '').trim().isNotEmpty;
   bool get isBuiltIn => builtIn;
+
+  static const Object _unsetBackground = Object();
 
   CustomTheme copyWith({
     String? id,
     String? name,
     String? customCss,
     String? customJs,
+    Object? background = _unsetBackground,
     bool? builtIn,
-  }) =>
-      CustomTheme(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        customCss: customCss ?? this.customCss,
-        customJs: customJs ?? this.customJs,
-        builtIn: builtIn ?? this.builtIn,
-      );
+    Object? bundledAsset = _unsetBackground,
+  }) => CustomTheme(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    customCss: customCss ?? this.customCss,
+    customJs: customJs ?? this.customJs,
+    background: identical(background, _unsetBackground)
+        ? this.background
+        : background as String?,
+    builtIn: builtIn ?? this.builtIn,
+    bundledAsset: identical(bundledAsset, _unsetBackground)
+        ? this.bundledAsset
+        : bundledAsset as String?,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'customCss': customCss,
-        'customJs': customJs,
-      };
+    'id': id,
+    'name': name,
+    'customCss': customCss,
+    'customJs': customJs,
+    'background': background,
+  };
 
   static CustomTheme? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final id = (raw['id'] ?? '').toString().trim();
     final name = (raw['name'] ?? '').toString().trim();
     if (id.isEmpty) return null;
+    final rawBackground =
+        raw['background'] ?? raw['backgroundImage'] ?? raw['backgroundFile'];
+    final background = rawBackground == null
+        ? null
+        : CustomThemeStore.normalizeAssetPath(rawBackground.toString());
     return CustomTheme(
       id: id,
       name: name.isEmpty ? id : name,
       customCss: (raw['customCss'] ?? raw['css'] ?? '').toString(),
       customJs: (raw['customJs'] ?? raw['js'] ?? '').toString(),
+      background: background,
     );
   }
 }
@@ -70,6 +99,8 @@ class CustomTheme {
 /// 主题库文件存储：`<docs>/custom_themes/<id>.json`，
 /// 每段聊天的绑定放在 `<docs>/custom_themes/bindings.json`。
 ///
+/// 主题资源（聊天背景 / CSS 引用的图片）放在
+/// `<docs>/custom_themes/<id>/` 下：[save] / [delete] / [copyTheme] 一起维护。
 /// 内置预设不落盘：id 固定、只读，[list] 永远把它们排在用户主题前面。
 class CustomThemeStore {
   CustomThemeStore._();
@@ -78,27 +109,71 @@ class CustomThemeStore {
   static const int maxUncompressedBytes = 64 * 1024 * 1024;
   static const int maxSingleFileBytes = 8 * 1024 * 1024;
 
+  static const List<String> backgroundExtensions = [
+    'png',
+    'jpg',
+    'jpeg',
+    'webp',
+  ];
+
+  /// 场景背景主题共用的半透明气泡。复制主题时会把这段 CSS 一起带走。
+  /// 不加 backdrop-filter：Android WebView 上不可靠。
+  static const String sceneBubbleCss = r'''
+/* 场景气泡：半透明，让背景从图后透出来。 */
+.lt-message {
+  box-sizing: border-box;
+  padding: 10px 14px;
+  color: var(--lt-text);
+}
+.lt-message > :first-child {
+  margin-top: 0;
+}
+.lt-message > :last-child {
+  margin-bottom: 0;
+}
+.lt-message.lt-user {
+  background: color-mix(in srgb, var(--lt-primary) 42%, transparent);
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+}
+.lt-message.lt-assistant {
+  background: rgba(16, 14, 18, 0.62);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 16px 16px 16px 4px;
+}
+''';
+
   /// 只读 CSS 预设（无 JS）。它们只在「高级前端渲染」打开且绑定到聊天后，
-  /// 作用于 `.lt-message` / `.lt-html-body` / `.lt-message-body` 这些 HTML 面，
-  /// 不碰原生顶栏、输入框和按钮。
+  /// 作用于 `.lt-message` / `.lt-html-body` / `.lt-message-body` 这些 HTML 面
+  /// 以及 `html.lt-chat-bg` 背景层，不碰原生顶栏、输入框和按钮。
   ///
-  /// 对话高亮只覆盖 HTML 元素（blockquote / q / em / strong 等）。
-  /// 裸的「」是文本节点，纯 CSS 选不到；这里为了不引入 JS，接受这个限制。
+  /// 默认气泡 CSS 先注入，预设再覆盖。裸的「」是文本节点，纯 CSS 选不到；
+  /// 这里为了不引入 JS，接受这个限制。
   static const List<CustomTheme> builtins = [
     CustomTheme(
       id: 'builtin_fresh',
       name: '清爽气泡',
       builtIn: true,
       customCss: r'''
-/* 清爽气泡：比默认更松一点的排版，仍然是气泡。 */
-.lt-html-body.lt-message-body .lt-message {
-  line-height: 1.72;
-  padding: 10px 13px;
-  border-radius: 14px;
-  background: rgba(128, 128, 128, 0.06);
+/* 清爽气泡：更松的阅读气泡，清楚的紫晕；有聊天背景时靠 --lt-wash-base 变半透明。 */
+.lt-message {
+  padding: 13px 18px;
+  border-radius: 20px;
+  line-height: 1.8;
+  letter-spacing: 0.01em;
+}
+.lt-message.lt-user {
+  border-radius: 20px 20px 6px 20px;
+  background: color-mix(in srgb, var(--lt-primary) 40%, var(--lt-wash-base, var(--lt-surface)));
+  border: 0;
+}
+.lt-message.lt-assistant {
+  border-radius: 20px 20px 20px 6px;
+  background: color-mix(in srgb, var(--lt-surface) 48%, var(--lt-wash-base, rgba(255, 255, 255, 0.10)));
+  border: 1px solid rgba(255, 255, 255, 0.13);
 }
 .lt-message p {
-  margin: 0.55em 0;
+  margin: 0.6em 0;
 }
 .lt-message p:first-child {
   margin-top: 0;
@@ -107,7 +182,7 @@ class CustomThemeStore {
   margin-bottom: 0;
 }
 .lt-message li + li {
-  margin-top: 0.35em;
+  margin-top: 0.4em;
 }
 ''',
     ),
@@ -116,16 +191,24 @@ class CustomThemeStore {
       name: '小说',
       builtIn: true,
       customCss: r'''
-/* 小说：扁平阅读版式，弱化气泡装饰，拉大行距与段距。 */
-.lt-html-body.lt-message-body {
-  background: transparent;
-}
-.lt-html-body.lt-message-body .lt-message {
-  line-height: 1.95;
+/* 小说：扁平阅读版式，去掉气泡填充 / 描边 / 圆角。用户与助手用字色和字重区分。 */
+.lt-message,
+.lt-message.lt-user,
+.lt-message.lt-assistant {
   padding: 2px 4px;
+  border: 0;
   border-radius: 0;
   background: transparent;
+  line-height: 1.95;
   letter-spacing: 0.01em;
+}
+.lt-message.lt-user {
+  color: color-mix(in srgb, var(--lt-primary) 42%, var(--lt-text));
+  font-weight: 500;
+}
+.lt-message.lt-assistant {
+  color: var(--lt-text);
+  font-weight: 400;
 }
 .lt-message p {
   margin: 0 0 1.05em;
@@ -136,7 +219,11 @@ class CustomThemeStore {
 .lt-message blockquote {
   margin: 1em 0;
   padding-left: 0.9em;
-  border-left: 2px solid rgba(128, 128, 128, 0.4);
+  border-left: 2px solid color-mix(in srgb, var(--lt-primary) 30%, rgba(180, 160, 140, 0.45));
+}
+html.lt-chat-bg,
+body.lt-chat-bg {
+  background-color: rgba(42, 32, 24, 0.22);
 }
 ''',
     ),
@@ -145,22 +232,35 @@ class CustomThemeStore {
       name: '对话高亮',
       builtIn: true,
       customCss: r'''
-/* 对话高亮：引用、引号、斜体与加粗用更强的强调色。
+/* 对话高亮：气泡本身带强调色；有聊天背景时靠 --lt-wash-base 变半透明。
    裸「」文本节点无法用 CSS 选中；这里只覆盖 HTML 标签，不引入 JS。 */
 :root {
   --lt-accent: #7b2fa8;
-  --lt-accent-soft: rgba(123, 47, 168, 0.12);
+  --lt-accent-soft: rgba(123, 47, 168, 0.16);
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --lt-accent: #d7a6ff;
-    --lt-accent-soft: rgba(215, 166, 255, 0.16);
+    --lt-accent-soft: rgba(215, 166, 255, 0.20);
   }
+}
+.lt-message {
+  padding: 10px 14px;
+}
+.lt-message.lt-user {
+  border-radius: 16px 16px 4px 16px;
+  background: color-mix(in srgb, var(--lt-accent) 38%, var(--lt-wash-base, var(--lt-surface)));
+  border: 0;
+}
+.lt-message.lt-assistant {
+  border-radius: 16px 16px 16px 4px;
+  background: color-mix(in srgb, var(--lt-accent) 12%, var(--lt-wash-base, var(--lt-surface)));
+  border: 1px solid color-mix(in srgb, var(--lt-accent) 48%, transparent);
 }
 .lt-message blockquote,
 .lt-message q {
   margin: 0.55em 0;
-  padding: 0.35em 0.7em;
+  padding: 0.4em 0.8em;
   border-left: 3px solid var(--lt-accent);
   border-radius: 6px;
   background: var(--lt-accent-soft);
@@ -170,6 +270,7 @@ class CustomThemeStore {
 .lt-message cite {
   color: var(--lt-accent);
   font-style: italic;
+  font-weight: 500;
 }
 .lt-message strong,
 .lt-message b {
@@ -183,6 +284,56 @@ class CustomThemeStore {
   content: "」";
 }
 ''',
+    ),
+    // 六个只读场景预设：共用半透明场景气泡（无 JS），背景 JPEG 随 App 打包。
+    // 背景不进用户主题目录；复制成用户主题时再把 JPEG 和这段 CSS 一起带走。
+    CustomTheme(
+      id: 'builtin_bg_library',
+      name: '图书馆',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/library.jpg',
+    ),
+    CustomTheme(
+      id: 'builtin_bg_classroom',
+      name: '教室',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/classroom.jpg',
+    ),
+    CustomTheme(
+      id: 'builtin_bg_cafe',
+      name: '咖啡馆',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/cafe.jpg',
+    ),
+    CustomTheme(
+      id: 'builtin_bg_bedroom',
+      name: '卧室',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/bedroom.jpg',
+    ),
+    CustomTheme(
+      id: 'builtin_bg_tatami',
+      name: '和室',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/tatami.jpg',
+    ),
+    CustomTheme(
+      id: 'builtin_bg_street',
+      name: '雨夜街道',
+      builtIn: true,
+      customCss: sceneBubbleCss,
+      background: 'background.jpg',
+      bundledAsset: 'assets/chat_backgrounds/street.jpg',
     ),
   ];
 
@@ -214,6 +365,53 @@ class CustomThemeStore {
 
   static File _fileFor(String id) =>
       File('${_root.path}/${_safeFileName(id)}.json');
+
+  static Directory _assetDirFor(String id) =>
+      Directory('${_root.path}/${_safeFileName(id)}');
+
+  /// 资源相对路径：不许绝对路径、反斜杠、URL scheme、`..` 逃逸。
+  static bool isSafeAssetPath(String raw) {
+    if (raw.trim().isEmpty) return false;
+    if (raw.startsWith('/') || raw.startsWith('\\')) return false;
+    if (raw.contains('\\')) return false;
+    if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(raw)) return false;
+    String decoded = raw;
+    try {
+      decoded = Uri.decodeFull(raw);
+    } catch (_) {
+      return false;
+    }
+    if (decoded.contains('\\')) return false;
+    if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(decoded)) return false;
+    for (final part in decoded.replaceAll('\\', '/').split('/')) {
+      if (part == '..') return false;
+    }
+    return true;
+  }
+
+  /// 去掉 `./` 前缀并验证；不合法返回 null。
+  static String? normalizeAssetPath(String raw) {
+    var value = raw.trim().replaceAll('\\', '/');
+    while (value.startsWith('./')) {
+      value = value.substring(2);
+    }
+    if (!isSafeAssetPath(value)) return null;
+    return value;
+  }
+
+  static File? _resolveWithin(Directory root, String relative) {
+    if (!isSafeAssetPath(relative)) return null;
+    final normalized = relative.replaceAll('\\', '/');
+    final file = File(
+      '${root.path}${Platform.pathSeparator}'
+      '${normalized.replaceAll('/', Platform.pathSeparator)}',
+    );
+    final rootPath = root.absolute.path.endsWith(Platform.pathSeparator)
+        ? root.absolute.path
+        : '${root.absolute.path}${Platform.pathSeparator}';
+    if (!file.absolute.path.startsWith(rootPath)) return null;
+    return file;
+  }
 
   static Future<List<CustomTheme>> list() async {
     final users = <CustomTheme>[];
@@ -249,18 +447,147 @@ class CustomThemeStore {
   }
 
   /// 保存用户主题。内置预设不可覆盖；要改就先复制成新的用户主题。
-  static Future<void> save(CustomTheme theme) async {
+  ///
+  /// [backgroundBytes] 非空时写入 [CustomTheme.background] 指向的文件；
+  /// 背景被清空或换名时旧文件会被清理，但 `assets/**` 仍保留给 CSS 引用。
+  static Future<void> save(
+    CustomTheme theme, {
+    Uint8List? backgroundBytes,
+  }) async {
     if (theme.builtIn || isBuiltInId(theme.id)) {
       throw StateError('内置预设不能覆盖，请先复制为新的自定义主题');
     }
     await _ensureRoot();
+    final existing = await load(theme.id);
+    final dir = _assetDirFor(theme.id);
+    final rawBackground = (theme.background ?? '').trim();
+    String? newBackground;
+    if (rawBackground.isNotEmpty) {
+      newBackground = normalizeAssetPath(rawBackground);
+      if (newBackground == null) {
+        throw const FormatException('主题背景图路径不安全');
+      }
+    }
+    // 直接带字节保存但没写相对路径时，落到约定的 background.png。
+    if (backgroundBytes != null && newBackground == null) {
+      newBackground = 'background.png';
+    }
+    if (newBackground != null && backgroundBytes != null) {
+      final target = _resolveWithin(dir, newBackground);
+      if (target == null) {
+        throw const FormatException('主题背景图路径不安全');
+      }
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(backgroundBytes, flush: true);
+    }
+    final oldBackground = existing?.background;
+    if (oldBackground != null && oldBackground != newBackground) {
+      final oldFile = _resolveWithin(dir, oldBackground);
+      if (oldFile != null && await oldFile.exists()) {
+        await oldFile.delete();
+      }
+    }
+    final savedTheme = newBackground == theme.background
+        ? theme
+        : theme.copyWith(background: newBackground);
+    await _writeJson(savedTheme);
+    if (!savedTheme.hasBackground) await _pruneEmptyAssetDir(dir);
+  }
+
+  static Future<void> _writeJson(CustomTheme theme) async {
+    await _ensureRoot();
     await _fileFor(theme.id).writeAsString(jsonEncode(theme.toJson()));
+  }
+
+  /// 把主题包里的资源写成主题资源目录；重复导入时整体替换旧资源。
+  static Future<void> _replaceAssets(
+    String id,
+    Map<String, Uint8List> assets,
+  ) async {
+    final dir = _assetDirFor(id);
+    if (await dir.exists()) await dir.delete(recursive: true);
+    if (assets.isEmpty) return;
+    await dir.create(recursive: true);
+    for (final entry in assets.entries) {
+      final target = _resolveWithin(dir, entry.key);
+      if (target == null || entry.value.length > maxSingleFileBytes) continue;
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(entry.value, flush: true);
+    }
+  }
+
+  /// 复制主题（内置或用户主题）：资源目录一起复制，新 id 必须是用户主题。
+  static Future<CustomTheme> copyTheme(
+    CustomTheme source, {
+    String? id,
+    String? name,
+  }) async {
+    final targetId = (id ?? '').trim().isEmpty ? newThemeId() : id!.trim();
+    if (isBuiltInId(targetId)) {
+      throw StateError('不能复制到内置预设 id');
+    }
+    final target = source.copyWith(
+      id: targetId,
+      name: (name ?? source.name).trim().isEmpty
+          ? source.name
+          : (name ?? source.name).trim(),
+      builtIn: false,
+      // 用户主题从磁盘资源目录读，绝不携带 asset bundle 指针。
+      bundledAsset: null,
+      background: source.hasBackground
+          ? source.background
+          : ((source.bundledAsset ?? '').trim().isEmpty
+                ? null
+                : 'background.jpg'),
+    );
+    await _ensureRoot();
+    // 目标 id 若已有旧 JSON，先删掉，避免 save() 的旧背景清理误删刚复制的资源。
+    final staleJson = _fileFor(target.id);
+    if (await staleJson.exists()) await staleJson.delete();
+    final sourceDir = _assetDirFor(source.id);
+    final targetDir = _assetDirFor(target.id);
+    var copiedFromDisk = false;
+    if (target.id != source.id) {
+      if (await targetDir.exists()) await targetDir.delete(recursive: true);
+      if (await sourceDir.exists()) {
+        await for (final entity in sourceDir.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (entity is! File) continue;
+          final relative = entity.path.substring(sourceDir.path.length + 1);
+          if (!isSafeAssetPath(relative)) continue;
+          final targetFile = _resolveWithin(targetDir, relative);
+          if (targetFile == null) continue;
+          await targetFile.parent.create(recursive: true);
+          await entity.copy(targetFile.path);
+          copiedFromDisk = true;
+        }
+      }
+    }
+    // 内置场景主题没有磁盘资源；把 App 打包的 JPEG 落成新主题的 background.jpg。
+    final bundled = (source.bundledAsset ?? '').trim();
+    if (!copiedFromDisk && bundled.isNotEmpty) {
+      final bytes = await _loadBundledAsset(bundled);
+      final relative = normalizeAssetPath(target.background ?? '');
+      if (bytes != null && relative != null) {
+        final targetFile = _resolveWithin(targetDir, relative);
+        if (targetFile != null) {
+          await targetFile.parent.create(recursive: true);
+          await targetFile.writeAsBytes(bytes, flush: true);
+        }
+      }
+    }
+    await save(target);
+    return (await load(target.id)) ?? target;
   }
 
   static Future<void> delete(String id) async {
     if (isBuiltInId(id)) return;
     final file = _fileFor(id);
     if (await file.exists()) await file.delete();
+    final dir = _assetDirFor(id);
+    if (await dir.exists()) await dir.delete(recursive: true);
     final map = await _readBindings();
     final stale = map.entries
         .where((e) => e.value == id)
@@ -274,6 +601,102 @@ class CustomThemeStore {
     }
   }
 
+  /// 读取一个主题资源文件；路径不合法 / 文件不存在返回 null。
+  static Future<Uint8List?> readAssetBytes(
+    String id,
+    String? relativePath,
+  ) async {
+    final raw = (relativePath ?? '').trim();
+    if (raw.isEmpty) return null;
+    final file = _resolveWithin(_assetDirFor(id), raw);
+    if (file == null || !await file.exists()) return null;
+    try {
+      return await file.readAsBytes();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 主题资源 → `data:` URI 映射，交给文档拼装重写 CSS 里的 `url(...)`。
+  ///
+  /// 内置场景主题没有磁盘资源目录：直接从 Flutter asset bundle 读 JPEG，
+  /// 生成与 [CustomTheme.background] 同 key 的 data URI，聊天背景层才能取到。
+  static Future<Map<String, String>> loadAssetDataUris(String id) async {
+    final builtin = builtinById(id);
+    if (builtin != null) {
+      final relative = (builtin.background ?? '').trim();
+      final bundled = (builtin.bundledAsset ?? '').trim();
+      if (relative.isEmpty || bundled.isEmpty) return const <String, String>{};
+      final bytes = await _loadBundledAsset(bundled);
+      if (bytes == null) return const <String, String>{};
+      return {
+        relative: 'data:${_mimeFor(relative)};base64,${base64Encode(bytes)}',
+      };
+    }
+    final dir = _assetDirFor(id);
+    if (!await dir.exists()) return const <String, String>{};
+    final out = <String, String>{};
+    var total = 0;
+    await for (final entity in dir.list(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final relative = entity.path
+          .substring(dir.path.length + 1)
+          .replaceAll(Platform.pathSeparator, '/');
+      if (!isSafeAssetPath(relative)) continue;
+      try {
+        final bytes = await entity.readAsBytes();
+        if (bytes.isEmpty || bytes.length > maxSingleFileBytes) continue;
+        total += bytes.length;
+        if (total > maxUncompressedBytes) break;
+        out[relative] =
+            'data:${_mimeFor(relative)};base64,'
+            '${base64Encode(bytes)}';
+      } catch (_) {
+        // 单个坏文件跳过
+      }
+    }
+    return out;
+  }
+
+  static Future<void> _pruneEmptyAssetDir(Directory dir) async {
+    try {
+      if (!await dir.exists()) return;
+      if (await dir.list().isEmpty) await dir.delete(recursive: true);
+    } catch (_) {
+      // 清理失败不影响主题本身
+    }
+  }
+
+  /// 读取 App 打包的资源（只读内置背景）。失败 / 过大返回 null。
+  static Future<Uint8List?> _loadBundledAsset(String path) async {
+    final raw = path.trim();
+    if (raw.isEmpty) return null;
+    try {
+      final data = await rootBundle.load(raw);
+      if (data.lengthInBytes <= 0 || data.lengthInBytes > maxSingleFileBytes) {
+        return null;
+      }
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _mimeFor(String path) {
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.webp')) return 'image/webp';
+    if (lower.endsWith('.gif')) return 'image/gif';
+    if (lower.endsWith('.svg')) return 'image/svg+xml';
+    if (lower.endsWith('.css')) return 'text/css';
+    if (lower.endsWith('.js')) return 'text/javascript';
+    if (lower.endsWith('.woff2')) return 'font/woff2';
+    if (lower.endsWith('.woff')) return 'font/woff';
+    if (lower.endsWith('.ttf')) return 'font/ttf';
+    return 'application/octet-stream';
+  }
+
   // ------------------------------------------------------- 每聊天绑定 --
 
   static Future<Map<String, String>> _readBindings() async {
@@ -283,7 +706,8 @@ class CustomThemeStore {
       if (raw is! Map) return <String, String>{};
       return {
         for (final entry in raw.entries)
-          if (entry.value is String && (entry.value as String).trim().isNotEmpty)
+          if (entry.value is String &&
+              (entry.value as String).trim().isNotEmpty)
             entry.key.toString(): entry.value as String,
       };
     } catch (_) {
@@ -296,14 +720,23 @@ class CustomThemeStore {
     await _bindings.writeAsString(jsonEncode(map));
   }
 
-  /// 这段聊天当前绑定的主题 id；没有则 null。
+  /// 未绑定聊天在高级渲染下使用的默认主题（图书馆）。
+  static const String defaultChatThemeId = 'builtin_bg_library';
+
+  /// 用户在选择器里点了「不使用自定义主题」：不要回落到默认图书馆。
+  static const String noThemeId = '__lt_no_theme__';
+
+  static bool isNoThemeId(String? id) => id == noThemeId;
+
+  /// 这段聊天当前绑定的主题 id；没有则 null。显式关闭时为 [noThemeId]。
   static Future<String?> themeIdForChat(String chatId) async {
     if (chatId.trim().isEmpty) return null;
     final map = await _readBindings();
     return map[chatId];
   }
 
-  /// 绑定主题；传 null / 空串 = 清除绑定，回到默认紫色 UI。
+  /// 绑定主题；传 null / 空串 = 清除绑定（新聊天将回落到默认图书馆）。
+  /// 传 [noThemeId] = 显式不用主题。
   static Future<void> bindChat(String chatId, String? themeId) async {
     if (chatId.trim().isEmpty) return;
     final map = await _readBindings();
@@ -315,10 +748,22 @@ class CustomThemeStore {
     await _writeBindings(map);
   }
 
-  /// 直接取这段聊天要用的主题；文件丢失时当作未绑定。
+  /// 直接取这段聊天绑定的主题；未绑定 / 显式关闭 / 文件丢失都返回 null。
+  /// 默认图书馆请用 [loadEffectiveForChat]。
   static Future<CustomTheme?> loadForChat(String chatId) async {
     final id = await themeIdForChat(chatId);
-    if (id == null) return null;
+    if (id == null || isNoThemeId(id)) return null;
+    return load(id);
+  }
+
+  /// 高级渲染下这段聊天实际使用的主题：显式绑定优先，未绑定则图书馆，
+  /// 显式「不使用自定义主题」仍返回 null。
+  static Future<CustomTheme?> loadEffectiveForChat(String chatId) async {
+    final id = await themeIdForChat(chatId);
+    if (isNoThemeId(id)) return null;
+    if (id == null || id.trim().isEmpty) {
+      return load(defaultChatThemeId);
+    }
     return load(id);
   }
 
@@ -327,11 +772,12 @@ class CustomThemeStore {
   /// 从 zip / .ltp 导入主题：根目录（或包一层文件夹）里要有
   /// manifest.json（可选）与 custom.css；custom.js 可选。
   ///
+  /// 背景图接受根目录的 `background.png|jpg|jpeg|webp`，资源接受
+  /// `assets/**`；不安全路径（`..`、绝对路径、scheme、反斜杠）直接跳过。
+  ///
   /// 返回新主题；内容不合法时抛 [FormatException]（中文提示，界面直接显示）。
   static Future<CustomTheme> importZipBytes(Uint8List bytes) async {
-    if (bytes.length < 4 ||
-        bytes[0] != 0x50 ||
-        bytes[1] != 0x4B) {
+    if (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4B) {
       throw const FormatException('这不是有效的 zip 主题包');
     }
     final Archive archive;
@@ -381,24 +827,61 @@ class CustomThemeStore {
       }
     }
 
+    // 资源：根背景图 + assets/**，只收安全相对路径。
+    final assets = <String, Uint8List>{};
+    String? backgroundFile;
+    for (final f in files) {
+      final relative = _assetRelative(f.name, prefix);
+      if (relative == null) continue;
+      final lower = relative.toLowerCase();
+      final isRootBackground =
+          !relative.contains('/') &&
+          RegExp(r'^background\.(png|jpe?g|webp)$').hasMatch(lower);
+      final isAssetDir = lower.startsWith('assets/') && relative.length > 7;
+      if (!isRootBackground && !isAssetDir) continue;
+      final data = _entryBytes(f);
+      if (data.isEmpty) continue;
+      assets[relative] = data;
+      if (isRootBackground) backgroundFile = relative;
+    }
+
     final rawId = (manifest['id'] ?? '').toString().trim();
     final rawName = (manifest['name'] ?? '').toString().trim();
+    if (rawId.isNotEmpty && isBuiltInId(rawId)) {
+      throw const FormatException('内置预设不能被导入覆盖');
+    }
     final theme = CustomTheme(
       id: rawId.isEmpty ? newThemeId() : rawId,
       name: rawName.isEmpty ? '导入的主题' : rawName,
       customCss: css,
       customJs: js,
+      background: backgroundFile,
     );
-    await save(theme);
+    await _replaceAssets(theme.id, assets);
+    // 资源目录已整体替换，直接写 JSON，避免 save() 再用旧背景路径清理新资源。
+    await _writeJson(theme);
     return theme;
   }
 
   static String _normalizeEntryName(String raw) =>
       raw.replaceAll('\\', '/').replaceAll(RegExp(r'^/+'), '');
 
+  /// zip 条目 → 去掉可选根目录前缀后的安全相对路径。
+  static String? _assetRelative(String raw, String prefix) {
+    final name = raw.replaceAll('\\', '/');
+    if (name.isEmpty || name.startsWith('/')) return null;
+    if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(name)) return null;
+    if (!isSafeAssetPath(name)) return null;
+    if (prefix.isEmpty) return name;
+    if (!name.startsWith('$prefix/')) return null;
+    return name.substring(prefix.length + 1);
+  }
+
   static String _rootPrefix(Iterable<String> names) {
     final list = names.toList();
-    if (list.contains('manifest.json') || list.contains('custom.css')) {
+    if (list.contains('manifest.json') ||
+        list.contains('custom.css') ||
+        list.contains('theme.css')) {
       return '';
     }
     final tops = <String>{};
@@ -406,7 +889,9 @@ class CustomThemeStore {
       final slash = name.indexOf('/');
       if (slash <= 0) return '';
       final top = name.substring(0, slash);
-      if (name == '$top/manifest.json' || name == '$top/custom.css') {
+      if (name == '$top/manifest.json' ||
+          name == '$top/custom.css' ||
+          name == '$top/theme.css') {
         tops.add(top);
       }
     }
@@ -415,11 +900,21 @@ class CustomThemeStore {
 
   static String _entryText(ArchiveFile file) {
     try {
-      final bytes = Uint8List.fromList(List<int>.from(file.content as List<int>));
+      final bytes = Uint8List.fromList(
+        List<int>.from(file.content as List<int>),
+      );
       final text = utf8.decode(bytes, allowMalformed: true);
       return text.startsWith('\uFEFF') ? text.substring(1) : text;
     } catch (_) {
       return '';
+    }
+  }
+
+  static Uint8List _entryBytes(ArchiveFile file) {
+    try {
+      return Uint8List.fromList(List<int>.from(file.content as List<int>));
+    } catch (_) {
+      return Uint8List(0);
     }
   }
 }

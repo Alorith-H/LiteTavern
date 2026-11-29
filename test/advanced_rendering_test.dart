@@ -12,6 +12,7 @@ import 'package:litetavern/services/html_plugins.dart';
 import 'package:litetavern/services/storage.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory tmp;
 
   setUp(() async {
@@ -26,10 +27,17 @@ void main() {
   });
 
   group('高级前端渲染偏好', () {
-    test('三个开关默认都是关（pref 缺失 = false）', () {
-      expect(AppSettings.advancedRenderingEnabled, isFalse);
+    test('总开关默认开，气泡 JS / 主题 JS 默认关（pref 缺失走默认）', () {
+      expect(AppSettings.advancedRenderingEnabled, isTrue);
       expect(AppSettings.bubbleJavascriptEnabled, isFalse);
       expect(AppSettings.themeJavascriptEnabled, isFalse);
+    });
+
+    test('已显式存过 false 的总开关仍是关', () async {
+      AppSettings.advancedRenderingEnabled = false;
+      expect(AppSettings.advancedRenderingEnabled, isFalse);
+      final sp = await SharedPreferences.getInstance();
+      expect(sp.getBool('advanced_rendering_enabled'), isFalse);
     });
 
     test('打开后按原 key 持久化', () async {
@@ -148,6 +156,190 @@ void main() {
     });
   });
 
+  group('主题绑定后的 HTML 气泡', () {
+    test('纯文本在主题绑定时也走 HTML；总开关关着永远不走', () {
+      const plain = '普通一句话\n第二行';
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: plain,
+          advancedRenderingEnabled: true,
+          themeBound: true,
+        ),
+        isTrue,
+      );
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: plain,
+          advancedRenderingEnabled: false,
+          themeBound: true,
+        ),
+        isFalse,
+      );
+      // 没绑主题时保持旧行为：纯文本仍走原生气泡。
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: plain,
+          advancedRenderingEnabled: true,
+        ),
+        isFalse,
+      );
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: '<span>红</span>',
+          advancedRenderingEnabled: true,
+        ),
+        isTrue,
+      );
+      expect(AdvancedRendering.looksLikeHtml(plain), isFalse);
+      expect(AdvancedRendering.looksLikeHtml('<p>段落</p>'), isTrue);
+    });
+
+    test('纯文本转义 < > & 引号，并把换行变成 <br>', () {
+      final html = AdvancedRendering.escapePlainTextAsHtml(
+        'a < b & "c"\n第二行\r\n第三行',
+      );
+      expect(html, contains('&lt;'));
+      expect(html, contains('&amp;'));
+      expect(html, contains('&quot;'));
+      expect(html, isNot(contains('a < b')));
+      expect(html, contains('<br>'));
+      expect('<br>'.allMatches(html), hasLength(2));
+    });
+
+    test('默认气泡 CSS：role class + CSS 变量 + 主题 CSS 在后', () {
+      final user = AdvancedRendering.buildMessageDocument(
+        messageHtml: '用户',
+        role: 'user',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+        surfaceColor: '#F0F0F0',
+        primaryColor: '#7B2FA8',
+        outlineColor: '#DDDDDD',
+        userBackgroundColor: 'rgba(1, 2, 3, 1.000)',
+        assistantBackgroundColor: '#F0F0F0',
+        themeCss: '.my-theme { color: blue; }',
+      );
+      expect(user, contains('class="lt-message lt-user"'));
+      expect(user, contains('.lt-message.lt-user'));
+      expect(user, contains('.lt-message.lt-assistant'));
+      expect(user, contains('--lt-text: #112233'));
+      expect(user, contains('--lt-surface: #F0F0F0'));
+      expect(user, contains('--lt-primary: #7B2FA8'));
+      expect(user, contains('--lt-outline: #DDDDDD'));
+      expect(user, contains('--lt-user-bg: rgba(1, 2, 3, 1.000)'));
+      expect(user, contains('--lt-assistant-bg: #F0F0F0'));
+      expect(user, contains('padding: 10px 14px'));
+      expect(user, contains('border-radius: 16px 16px 4px 16px'));
+      expect(user, contains('background: transparent'));
+      // 主题 CSS 必须晚于默认气泡块，才能覆盖它。
+      expect(
+        user.indexOf('.lt-message.lt-user'),
+        lessThan(user.indexOf('.my-theme')),
+      );
+
+      final assistant = AdvancedRendering.buildMessageDocument(
+        messageHtml: '角色',
+        role: 'assistant',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+        themeCss: '.my-theme { color: blue; }',
+      );
+      expect(assistant, contains('class="lt-message lt-assistant"'));
+      expect(assistant, contains('border: 1px solid var(--lt-outline)'));
+      expect(assistant, contains('border-radius: 16px 16px 16px 4px'));
+      expect(
+        assistant.indexOf('.lt-message.lt-assistant'),
+        lessThan(assistant.indexOf('.my-theme')),
+      );
+    });
+
+    test('有背景图时默认气泡变量改成半透明，主题 CSS 仍能覆盖', () {
+      final doc = AdvancedRendering.buildMessageDocument(
+        messageHtml: '用户',
+        role: 'user',
+        textColor: '#EEEEEE',
+        backgroundColor: '#121212',
+        surfaceColor: '#1E1E1E',
+        primaryColor: '#9C27B0',
+        hasBackground: true,
+        themeCss: '.my-theme { color: blue; }',
+      );
+      expect(doc, contains('--lt-user-bg: rgba(156, 39, 176, 0.420)'));
+      expect(doc, contains('--lt-assistant-bg: rgba(16, 14, 18, 0.620)'));
+      expect(doc, contains('--lt-outline: rgba(255, 255, 255, 0.140)'));
+      expect(doc, contains('--lt-wash-base: transparent'));
+      expect(doc, contains('padding: 10px 14px'));
+      expect(
+        doc.indexOf('.lt-message.lt-user'),
+        lessThan(doc.indexOf('.my-theme')),
+      );
+    });
+
+    test('applyCssAlpha 认 hex 和 rgba', () {
+      expect(
+        AdvancedRendering.applyCssAlpha('#9C27B0', 0.42),
+        'rgba(156, 39, 176, 0.420)',
+      );
+      expect(
+        AdvancedRendering.applyCssAlpha('#abc', 0.5),
+        'rgba(170, 187, 204, 0.500)',
+      );
+      expect(
+        AdvancedRendering.applyCssAlpha('rgba(1, 2, 3, 1.000)', 0.4),
+        'rgba(1, 2, 3, 0.400)',
+      );
+    });
+
+    test('data URI 能解成字节，坏格式返回 null', () {
+      const uri = 'data:image/png;base64,AQID';
+      expect(AdvancedRendering.bytesFromDataUri(uri), [1, 2, 3]);
+      expect(AdvancedRendering.bytesFromDataUri('https://x'), isNull);
+      expect(AdvancedRendering.bytesFromDataUri(''), isNull);
+    });
+
+    test('聊天背景文档 html/body 都带 lt-chat-bg，背景图写在主题 CSS 之前', () {
+      final doc = AdvancedRendering.buildChatBackgroundDocument(
+        themeCss: 'html.lt-chat-bg, body.lt-chat-bg { background: #123456; }',
+        backgroundDataUri: 'data:image/png;base64,AAAA',
+      );
+      expect(doc, contains('class="lt-chat-bg"'));
+      expect(doc, contains('body class="lt-chat-bg"'));
+      expect(
+        doc,
+        contains('background-image: url("data:image/png;base64,AAAA")'),
+      );
+      expect(doc, contains('background-size: cover'));
+      expect(
+        doc.indexOf('background-size: cover'),
+        lessThan(doc.indexOf('background: #123456')),
+      );
+      expect(doc, contains('background: transparent'));
+    });
+  });
+
+  group('主题资源重写', () {
+    test('相对 url 换成 data:，网络 / file / 逃逸路径清空', () {
+      final assets = <String, String>{
+        'background.png': 'data:image/png;base64,AAAA',
+        'assets/foo.webp': 'data:image/webp;base64,BBBB',
+      };
+      final css = AdvancedRendering.rewriteCssAssetUrls(
+        '.a { background: url(background.png); }\n'
+        '.b { background: url("assets/foo.webp"); }\n'
+        '.c { background: url(https://evil.example/x.png); }\n'
+        '.d { background: url(//evil.example/x.png); }\n'
+        '.e { background: url(assets/../secret.png); }\n',
+        assets,
+      );
+      expect(css, contains('url("data:image/png;base64,AAAA")'));
+      expect(css, contains('url("data:image/webp;base64,BBBB")'));
+      expect(css, isNot(contains('https://evil')));
+      expect(css, isNot(contains('//evil')));
+      expect(css, isNot(contains('secret.png')));
+      expect(css, contains('url("")'));
+    });
+  });
+
   group('CSP / 文档', () {
     test('气泡 JS 关：script-src none，图片只允许 data:', () {
       final csp = AdvancedRendering.contentSecurityPolicy(allowScripts: false);
@@ -175,10 +367,35 @@ void main() {
         themeCss: '.x { color: red; }',
       );
       expect(doc, contains('Content-Security-Policy'));
-      expect(doc, contains("script-src 'none'"));
+      // 测高脚本用一次性 nonce；页面里普通 <script> 仍然不被放行。
+      expect(doc, contains("script-src 'nonce-"));
+      expect(doc, isNot(contains("script-src 'unsafe-inline'")));
+      expect(doc, contains('img-src data:'));
+      expect(doc, isNot(contains('https:')));
       expect(doc, contains('font-size: 16px'));
       expect(doc, contains('.x { color: red; }'));
       expect(AdvancedRendering.cssColor(0xFF112233), contains('17, 34, 51'));
+    });
+
+    test('气泡 JS 关时 nonce 只放行 App 测高脚本，不放行任意 inline script', () {
+      final csp = AdvancedRendering.contentSecurityPolicy(
+        allowScripts: false,
+        nonce: 'abc123',
+      );
+      expect(csp, contains("script-src 'nonce-abc123'"));
+      expect(csp, isNot(contains("script-src 'none'")));
+      expect(csp, isNot(contains("script-src 'unsafe-inline'")));
+      expect(csp, contains('img-src data:'));
+      expect(csp, isNot(contains('https:')));
+
+      final doc = AdvancedRendering.buildMessageDocument(
+        messageHtml: '<span>红色</span>',
+        textColor: '#112233',
+        backgroundColor: '#FFFFFF',
+      );
+      final script = RegExp(r'<script nonce="([0-9a-f]+)">').firstMatch(doc);
+      expect(script, isNotNull);
+      expect(doc, contains("script-src 'nonce-${script!.group(1)}'"));
     });
 
     test('高度估算对单行 span 保持紧凑', () {
@@ -233,9 +450,29 @@ void main() {
       expect(await CustomThemeStore.loadForChat('chat-a'), isNull);
     });
 
+    test('background 字段随 copyWith / JSON 往返，不安全路径不认', () {
+      const theme = CustomTheme(
+        id: 't-bg',
+        name: '背景',
+        customCss: '.a{}',
+        background: 'assets/bg.webp',
+      );
+      expect(theme.hasBackground, isTrue);
+      expect(theme.toJson()['background'], 'assets/bg.webp');
+      final back = CustomTheme.fromJson(theme.toJson());
+      expect(back?.background, 'assets/bg.webp');
+      expect(theme.copyWith().background, 'assets/bg.webp');
+      expect(theme.copyWith(background: null).hasBackground, isFalse);
+      final unsafe = CustomTheme.fromJson({
+        'id': 't-bad',
+        'name': '坏路径',
+        'background': '../secret.png',
+      });
+      expect(unsafe?.background, isNull);
+    });
+
     test('删除主题会清掉引用它的聊天绑定', () async {
-      const theme =
-          CustomTheme(id: 't3', name: '待删', customCss: '.a{}');
+      const theme = CustomTheme(id: 't3', name: '待删', customCss: '.a{}');
       await CustomThemeStore.save(theme);
       await CustomThemeStore.bindChat('chat-b', 't3');
       await CustomThemeStore.delete('t3');
@@ -244,24 +481,161 @@ void main() {
     });
   });
 
+  group('主题聊天背景资源', () {
+    final png = Uint8List.fromList(<int>[
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+    ]);
+    final webp = Uint8List.fromList(utf8.encode('RIFF....WEBP'));
+
+    test('zip 根背景图与 assets/** 落盘，url 可变成 data:', () async {
+      final archive = Archive();
+      void add(String name, List<int> bytes) {
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      add('custom.css', utf8.encode('.x{background:url(background.png)}'));
+      add('background.png', png);
+      add('assets/foo.webp', webp);
+      final encoded = ZipEncoder().encode(archive) ?? const <int>[];
+      final theme = await CustomThemeStore.importZipBytes(
+        Uint8List.fromList(encoded),
+      );
+      expect(theme.background, 'background.png');
+      expect(
+        await CustomThemeStore.readAssetBytes(theme.id, 'background.png'),
+        equals(png),
+      );
+      expect(
+        await CustomThemeStore.readAssetBytes(theme.id, 'assets/foo.webp'),
+        equals(webp),
+      );
+      final assets = await CustomThemeStore.loadAssetDataUris(theme.id);
+      expect(assets['background.png'], startsWith('data:image/png;base64,'));
+      expect(assets['assets/foo.webp'], startsWith('data:image/webp;base64,'));
+      final rewritten = AdvancedRendering.rewriteCssAssetUrls(
+        theme.customCss,
+        assets,
+      );
+      expect(rewritten, contains('data:image/png;base64,'));
+      final doc = AdvancedRendering.buildChatBackgroundDocument(
+        themeCss: theme.customCss,
+        backgroundDataUri: assets['background.png'],
+        assetDataUris: assets,
+      );
+      expect(doc, contains('data:image/png;base64,'));
+      expect(doc, isNot(contains('url(background.png)')));
+    });
+
+    test('路径穿越 / 绝对路径 / scheme 的资源不落盘', () async {
+      final archive = Archive();
+      void add(String name, List<int> bytes) {
+        archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      }
+
+      add('custom.css', utf8.encode('body{color:red}'));
+      add('assets/../secret.png', png);
+      add('/absolute.png', png);
+      add('https://evil.example/x.png', png);
+      final encoded = ZipEncoder().encode(archive) ?? const <int>[];
+      final theme = await CustomThemeStore.importZipBytes(
+        Uint8List.fromList(encoded),
+      );
+      expect(theme.background, isNull);
+      final assets = await CustomThemeStore.loadAssetDataUris(theme.id);
+      expect(assets.containsKey('assets/../secret.png'), isFalse);
+      expect(assets.keys.any((k) => k.contains('secret')), isFalse);
+      expect(
+        File('${Storage.docsDir.path}/custom_themes/secret.png').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('复制主题会复制背景；删除会清理资源目录', () async {
+      const theme = CustomTheme(
+        id: 'theme_bg_source',
+        name: '背景源',
+        customCss: 'body{background:url(background.png)}',
+        background: 'background.png',
+      );
+      await CustomThemeStore.save(theme, backgroundBytes: png);
+      expect(
+        await CustomThemeStore.readAssetBytes(theme.id, 'background.png'),
+        equals(png),
+      );
+
+      final copy = await CustomThemeStore.copyTheme(
+        theme,
+        id: 'theme_bg_copy',
+        name: '背景副本',
+      );
+      expect(copy.isBuiltIn, isFalse);
+      expect(copy.background, 'background.png');
+      expect(
+        await CustomThemeStore.readAssetBytes(copy.id, 'background.png'),
+        equals(png),
+      );
+
+      await CustomThemeStore.delete(theme.id);
+      expect(await CustomThemeStore.load(theme.id), isNull);
+      expect(
+        await CustomThemeStore.readAssetBytes(theme.id, 'background.png'),
+        isNull,
+      );
+      final all = await CustomThemeStore.list();
+      expect(all.take(3).map((t) => t.id).toList(), [
+        'builtin_fresh',
+        'builtin_novel',
+        'builtin_highlight',
+      ]);
+
+      await CustomThemeStore.delete(copy.id);
+      expect(
+        await CustomThemeStore.readAssetBytes(copy.id, 'background.png'),
+        isNull,
+      );
+    });
+  });
+
   group('内置主题预设', () {
     test('三个预设排在列表最前：有 CSS、无 JS、标记 builtIn', () async {
       final all = await CustomThemeStore.list();
       expect(all.length, greaterThanOrEqualTo(3));
-      expect(
-        all.take(3).map((t) => t.id).toList(),
-        ['builtin_fresh', 'builtin_novel', 'builtin_highlight'],
-      );
-      expect(
-        all.take(3).map((t) => t.name).toList(),
-        ['清爽气泡', '小说', '对话高亮'],
-      );
+      expect(all.take(3).map((t) => t.id).toList(), [
+        'builtin_fresh',
+        'builtin_novel',
+        'builtin_highlight',
+      ]);
+      expect(all.take(3).map((t) => t.name).toList(), ['清爽气泡', '小说', '对话高亮']);
       for (final theme in all.take(3)) {
         expect(theme.builtIn, isTrue);
         expect(theme.isBuiltIn, isTrue);
         expect(theme.hasCss, isTrue);
         expect(theme.customJs, isEmpty);
       }
+      final css = {for (final t in all.take(3)) t.id: t.customCss};
+      // 清爽气泡仍是气泡（紫晕、更松）；小说去壳并区分说者；对话高亮把强调色带进气泡。
+      expect(css['builtin_fresh'], contains('padding: 13px 18px'));
+      expect(css['builtin_fresh'], contains('--lt-primary'));
+      expect(css['builtin_fresh'], contains('--lt-wash-base'));
+      expect(css['builtin_fresh'], isNot(contains('border-radius: 0')));
+      expect(css['builtin_fresh'], isNot(contains('backdrop-filter')));
+      expect(css['builtin_novel'], contains('background: transparent'));
+      expect(css['builtin_novel'], contains('border-radius: 0'));
+      expect(css['builtin_novel'], contains('blockquote'));
+      expect(css['builtin_novel'], contains('font-weight: 500'));
+      expect(css['builtin_novel'], contains('html.lt-chat-bg'));
+      expect(css['builtin_highlight'], contains('var(--lt-accent)'));
+      expect(css['builtin_highlight'], contains('q::before'));
+      expect(css['builtin_highlight'], contains('.lt-message.lt-user'));
+      expect(css['builtin_highlight'], contains('--lt-wash-base'));
+      expect(css['builtin_highlight'], isNot(contains('border-radius: 0')));
     });
 
     test('load / bindChat / loadForChat 都能解析内置 id', () async {
@@ -316,14 +690,138 @@ void main() {
       expect(await CustomThemeStore.load('missing-theme'), isNull);
       expect(await CustomThemeStore.load(''), isNull);
     });
+
+    test('未绑定聊天在有效主题下回落到图书馆；显式关闭则不用主题', () async {
+      final effective = await CustomThemeStore.loadEffectiveForChat(
+        'chat-none',
+      );
+      expect(effective, isNotNull);
+      expect(effective!.id, CustomThemeStore.defaultChatThemeId);
+      expect(effective.id, 'builtin_bg_library');
+      expect(effective.hasBackground, isTrue);
+      expect(effective.customCss, CustomThemeStore.sceneBubbleCss);
+
+      await CustomThemeStore.bindChat('chat-none', 'builtin_bg_street');
+      final street = await CustomThemeStore.loadEffectiveForChat('chat-none');
+      expect(street?.id, 'builtin_bg_street');
+
+      await CustomThemeStore.bindChat('chat-none', CustomThemeStore.noThemeId);
+      expect(
+        await CustomThemeStore.themeIdForChat('chat-none'),
+        CustomThemeStore.noThemeId,
+      );
+      expect(await CustomThemeStore.loadForChat('chat-none'), isNull);
+      expect(await CustomThemeStore.loadEffectiveForChat('chat-none'), isNull);
+
+      await CustomThemeStore.bindChat('chat-none', null);
+      expect(await CustomThemeStore.themeIdForChat('chat-none'), isNull);
+      expect(
+        (await CustomThemeStore.loadEffectiveForChat('chat-none'))?.id,
+        'builtin_bg_library',
+      );
+    });
+  });
+
+  group('内置场景背景主题', () {
+    const scenes = <(String, String, String)>[
+      ('builtin_bg_library', '图书馆', 'assets/chat_backgrounds/library.jpg'),
+      ('builtin_bg_classroom', '教室', 'assets/chat_backgrounds/classroom.jpg'),
+      ('builtin_bg_cafe', '咖啡馆', 'assets/chat_backgrounds/cafe.jpg'),
+      ('builtin_bg_bedroom', '卧室', 'assets/chat_backgrounds/bedroom.jpg'),
+      ('builtin_bg_tatami', '和室', 'assets/chat_backgrounds/tatami.jpg'),
+      ('builtin_bg_street', '雨夜街道', 'assets/chat_backgrounds/street.jpg'),
+    ];
+
+    test('六个场景主题排在三个 CSS 预设之后，用户主题仍在最后', () async {
+      await CustomThemeStore.save(
+        const CustomTheme(id: 'scene_user', name: '用户主题', customCss: '.x{}'),
+      );
+      final all = await CustomThemeStore.list();
+      expect(all.take(9).map((t) => t.id).toList(), [
+        'builtin_fresh',
+        'builtin_novel',
+        'builtin_highlight',
+        ...scenes.map((s) => s.$1),
+      ]);
+      expect(all.take(9).map((t) => t.name).toList(), [
+        '清爽气泡',
+        '小说',
+        '对话高亮',
+        ...scenes.map((s) => s.$2),
+      ]);
+      expect(
+        all.indexWhere((t) => t.id == 'scene_user'),
+        greaterThanOrEqualTo(9),
+      );
+      for (final (id, _, _) in scenes) {
+        final theme = await CustomThemeStore.load(id);
+        expect(theme, isNotNull);
+        expect(theme!.builtIn, isTrue);
+        expect(theme.hasBackground, isTrue);
+        expect(theme.customCss, CustomThemeStore.sceneBubbleCss);
+        expect(theme.customCss, contains('padding: 10px 14px'));
+        expect(
+          theme.customCss,
+          contains('color-mix(in srgb, var(--lt-primary) 42%, transparent)'),
+        );
+        expect(theme.customCss, contains('rgba(16, 14, 18, 0.62)'));
+        expect(theme.customCss, contains('border-radius: 16px 16px 4px 16px'));
+        expect(theme.customCss, contains('border-radius: 16px 16px 16px 4px'));
+        expect(theme.customCss, isNot(contains('backdrop-filter')));
+        expect(theme.customJs, isEmpty);
+        expect(theme.background, 'background.jpg');
+      }
+    });
+
+    test('内置背景能从 asset bundle 读成 data:image/jpeg URI', () async {
+      for (final (id, _, bundled) in scenes) {
+        final theme = await CustomThemeStore.load(id);
+        expect(theme?.bundledAsset, bundled);
+        final assets = await CustomThemeStore.loadAssetDataUris(id);
+        final uri = assets['background.jpg'];
+        expect(uri, startsWith('data:image/jpeg;base64,'));
+        final bytes = base64Decode(uri!.substring(uri.indexOf(',') + 1));
+        expect(bytes[0], 0xFF);
+        expect(bytes[1], 0xD8);
+      }
+    });
+
+    test('复制内置场景主题会把 JPEG 写进新主题资源目录', () async {
+      final source = await CustomThemeStore.load('builtin_bg_library');
+      expect(source, isNotNull);
+      final copy = await CustomThemeStore.copyTheme(
+        source!,
+        id: 'theme_scene_copy',
+        name: '我的图书馆',
+      );
+      expect(copy.isBuiltIn, isFalse);
+      expect(copy.bundledAsset, isNull);
+      expect(copy.background, 'background.jpg');
+      expect(copy.customCss, source.customCss);
+      expect(copy.customCss, CustomThemeStore.sceneBubbleCss);
+      final bytes = await CustomThemeStore.readAssetBytes(
+        copy.id,
+        copy.background,
+      );
+      expect(bytes, isNotNull);
+      expect(bytes![0], 0xFF);
+      expect(bytes[1], 0xD8);
+      final assets = await CustomThemeStore.loadAssetDataUris(copy.id);
+      expect(assets['background.jpg'], startsWith('data:image/jpeg;base64,'));
+    });
+
+    test('delete 内置场景 id 不抛错，也不会从 list() 消失', () async {
+      await CustomThemeStore.delete('builtin_bg_library');
+      final all = await CustomThemeStore.list();
+      expect(all.map((t) => t.id), contains('builtin_bg_library'));
+      expect(await CustomThemeStore.load('builtin_bg_library'), isNotNull);
+    });
   });
 
   group('插件挂载解析', () {
     test('有效挂载点与查询参数', () {
       expect(HtmlMount.parse('/chat/body/end')?.surface, '/chat/body/end');
-      final m = HtmlMount.parse(
-        '/messages/end?role=character&position=last',
-      );
+      final m = HtmlMount.parse('/messages/end?role=character&position=last');
       expect(m, isNotNull);
       expect(m!.surface, '/messages/end');
       expect(m.role, 'character');
@@ -359,7 +857,11 @@ void main() {
         'name': '示例状态栏',
         'version': '1.0.0',
         'htmlFragments': [
-          {'id': 'chat-panel', 'src': 'ui/panel.html', 'mount': '/chat/body/end'},
+          {
+            'id': 'chat-panel',
+            'src': 'ui/panel.html',
+            'mount': '/chat/body/end',
+          },
         ],
       });
       expect(top.id, 'com.example.statusbar');
@@ -439,8 +941,10 @@ void main() {
       expect(loaded.first.document, contains('状态'));
       expect(loaded.first.document, contains('.theme { color: blue; }'));
       expect(loaded.first.document, contains("script-src 'none'"));
-      expect(loaded.first.matchesMessage(role: 'assistant', isLastOfRole: true),
-          isFalse);
+      expect(
+        loaded.first.matchesMessage(role: 'assistant', isLastOfRole: true),
+        isFalse,
+      );
 
       await HtmlPluginStore.delete(plugin.id);
       expect(await HtmlPluginStore.list(), isEmpty);

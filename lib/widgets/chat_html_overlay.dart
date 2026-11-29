@@ -69,8 +69,10 @@ class _HtmlPluginViewState extends State<HtmlPluginView> {
 
   @override
   Widget build(BuildContext context) {
+    // fill 必须把平台 WebView 拉满父约束。Android WebView 默认会
+    // 按文档内容收高度，聊天背景就会只铺到半屏。
     Widget view = widget.fill
-        ? WebViewWidget(controller: _controller)
+        ? SizedBox.expand(child: WebViewWidget(controller: _controller))
         : SizedBox(
             height: widget.height,
             width: double.infinity,

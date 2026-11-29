@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -71,8 +72,7 @@ import 'settings_screen.dart';
 import 'world_book_bindings_screen.dart';
 
 /// 继续生成时附加在 messages 末尾的 system 指令。
-const String kContinueInstruction =
-    '接着上一条回复的最后一个字继续输出，不要重复、不要重新开头';
+const String kContinueInstruction = '接着上一条回复的最后一个字继续输出，不要重复、不要重新开头';
 
 /// 自动跟随阈值：滚动位置在底部 120px 以内才自动跟到底。
 const double _kFollowThreshold = 120;
@@ -173,11 +173,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// 当前聊天显示名（标题 / 索引里用）
   String get _chatTitle =>
-      widget.chatName ?? (_isGroup ? (_group?.name ?? '群聊') : (_card?.name ?? ''));
+      widget.chatName ??
+      (_isGroup ? (_group?.name ?? '群聊') : (_card?.name ?? ''));
 
   /// 能否组装 prompt（统计/生成的前置条件）
-  bool get _canBuildPrompt =>
-      _isGroup ? _members.isNotEmpty : _card != null;
+  bool get _canBuildPrompt => _isGroup ? _members.isNotEmpty : _card != null;
 
   List<ChatMessage> _messages = [];
   List<WorldInfo> _worldBooks = [];
@@ -292,6 +292,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 高级前端渲染（v0.50.0）：当前聊天绑定的主题 + 已启用的插件片段。
   /// 默认全为空，聊天页完全走原来的富文本 / 纯文本气泡。
   CustomTheme? _theme;
+  Map<String, String> _themeAssets = const <String, String>{};
   List<LoadedHtmlFragment> _chatMounts = const [];
   List<LoadedHtmlFragment> _messageMounts = const [];
 
@@ -303,6 +304,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// 最近一次发送的完整 messages（供停止后估算 tokens）
   List<PromptMessage>? _lastPrompt;
+
   /// 上一次发送的提示词（v0.28.0 提示词检视用来逐段比对缓存）。
   List<PromptMessage>? _prevPrompt;
 
@@ -351,8 +353,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Map<String, String> _htmlCssVariables() {
     final padding = MediaQuery.maybeOf(context)?.padding ?? EdgeInsets.zero;
     final topBar = kToolbarHeight + padding.top;
-    final bottomInput = _floatingBarHeight ??
-        (_floatingBarFallbackHeight + padding.bottom);
+    final bottomInput =
+        _floatingBarHeight ?? (_floatingBarFallbackHeight + padding.bottom);
     return {
       '--lt-inset-top-bar': '${topBar.round()}px',
       '--lt-inset-bottom-input': '${bottomInput.round()}px',
@@ -362,38 +364,54 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// 读取主题绑定与启用插件；总开关关着时不读插件文件。
-  Future<({
-    CustomTheme? theme,
-    List<LoadedHtmlFragment> chat,
-    List<LoadedHtmlFragment> messages,
-  })> _readAdvancedRendering() async {
-    final theme = await CustomThemeStore.loadForChat(_convId);
+  Future<
+    ({
+      CustomTheme? theme,
+      Map<String, String> assets,
+      List<LoadedHtmlFragment> chat,
+      List<LoadedHtmlFragment> messages,
+    })
+  >
+  _readAdvancedRendering() async {
+    final theme = AppSettings.advancedRenderingEnabled
+        ? await CustomThemeStore.loadEffectiveForChat(_convId)
+        : await CustomThemeStore.loadForChat(_convId);
     if (!AppSettings.advancedRenderingEnabled) {
       return (
         theme: theme,
+        assets: const <String, String>{},
         chat: const <LoadedHtmlFragment>[],
         messages: const <LoadedHtmlFragment>[],
       );
     }
+    final assets = theme == null
+        ? const <String, String>{}
+        : await CustomThemeStore.loadAssetDataUris(theme.id);
     if (!mounted) {
       return (
         theme: theme,
+        assets: assets,
         chat: const <LoadedHtmlFragment>[],
         messages: const <LoadedHtmlFragment>[],
       );
     }
     final scheme = Theme.of(context).colorScheme;
+    final themeCss = theme == null
+        ? ''
+        : AdvancedRendering.rewriteCssAssetUrls(theme.customCss, assets);
     final all = await HtmlPluginStore.loadEnabledFragments(
-      themeCss: theme?.customCss ?? '',
+      themeCss: themeCss,
       cssVariables: _htmlCssVariables(),
       textColor: AdvancedRendering.cssColor(scheme.onSurface.toARGB32()),
       backgroundColor: 'transparent',
     );
     return (
       theme: theme,
+      assets: assets,
       chat: all.where((f) => f.mount.isChatSurface).toList(growable: false),
-      messages:
-          all.where((f) => f.mount.isMessageSurface).toList(growable: false),
+      messages: all
+          .where((f) => f.mount.isMessageSurface)
+          .toList(growable: false),
     );
   }
 
@@ -403,6 +421,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (!mounted) return;
     setState(() {
       _theme = advanced.theme;
+      _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
       _msgCache.clear();
@@ -467,6 +486,7 @@ class _ChatScreenState extends State<ChatScreen> {
     setState(() {
       _card = card;
       _theme = advanced.theme;
+      _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
       // 防御：无论来源如何都复制成可增长列表（_doSend 会 add）
@@ -532,6 +552,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _group = group;
       _members = members;
       _theme = advanced.theme;
+      _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
       // 防御：复制成可增长列表，杜绝任何来源的不可变列表
@@ -621,7 +642,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 群聊合并世界书：各成员 enabled 挂载（跨成员去重）+ 各自卡内嵌。
   /// v0.27.0：四范围（全局 / 人设 / 角色 / 这段聊天）合并后取启用项。
   Future<List<WorldInfo>> _loadWorldBooksForGroup(
-      List<CharacterCard> members) async {
+    List<CharacterCard> members,
+  ) async {
     final books = <WorldInfo>[];
     final enabledIds = <String>{};
     final shared = await Storage.effectiveWorldBookMounts(
@@ -634,13 +656,15 @@ class _ChatScreenState extends State<ChatScreen> {
     for (final card in members) {
       final embedded = card.characterBook;
       if (embedded != null) {
-        books.add(embedded.name.trim().isEmpty
-            ? WorldInfo(
-                name: '卡内嵌世界书',
-                description: embedded.description,
-                entries: embedded.entries,
-              )
-            : embedded);
+        books.add(
+          embedded.name.trim().isEmpty
+              ? WorldInfo(
+                  name: '卡内嵌世界书',
+                  description: embedded.description,
+                  entries: embedded.entries,
+                )
+              : embedded,
+        );
       }
       final mounts = await Storage.effectiveWorldBookMounts(
         charId: card.id,
@@ -668,13 +692,15 @@ class _ChatScreenState extends State<ChatScreen> {
     final embedded = card.characterBook;
     if (embedded != null) {
       // 给内嵌书一个稳定来源名（供"查看注入内容"标注）
-      books.add(embedded.name.trim().isEmpty
-          ? WorldInfo(
-              name: '卡内嵌世界书',
-              description: embedded.description,
-              entries: embedded.entries,
-            )
-          : embedded);
+      books.add(
+        embedded.name.trim().isEmpty
+            ? WorldInfo(
+                name: '卡内嵌世界书',
+                description: embedded.description,
+                entries: embedded.entries,
+              )
+            : embedded,
+      );
     }
     final mounts = await Storage.effectiveWorldBookMounts(
       charId: card.id,
@@ -863,21 +889,22 @@ class _ChatScreenState extends State<ChatScreen> {
   StInjectionPlan? _stPlan;
 
   String _macro(String s) => applyMacros(
-        s,
-        charName: _card?.name ?? '',
-        userName: _macroUserName,
-        personaText: PersonaStore.activeDescription,
-      );
+    s,
+    charName: _card?.name ?? '',
+    userName: _macroUserName,
+    personaText: PersonaStore.activeDescription,
+  );
 
   bool get _canConfigure => AppSettings.apiConfigured;
 
-  String get _memoryOwnerId => _isGroup ? (widget.groupId ?? '') : widget.charId;
+  String get _memoryOwnerId =>
+      _isGroup ? (widget.groupId ?? '') : widget.charId;
 
   Future<List<MemoryFact>> _loadMemories() => MemoryStore.load(
-        docs: Storage.docsDir,
-        isGroup: _isGroup,
-        ownerId: _memoryOwnerId,
-      );
+    docs: Storage.docsDir,
+    isGroup: _isGroup,
+    ownerId: _memoryOwnerId,
+  );
 
   Map<String, String> _imageDataUrls(List<ChatMessage> history) {
     if (!Storage.isReady) return const {};
@@ -1038,9 +1065,13 @@ class _ChatScreenState extends State<ChatScreen> {
           return;
         }
         final current = _dictation ?? Dictation(committed: _inputCtrl.text);
-        _dictation = event.isFinal ? current.commit(event.text) : current.preview(event.text);
+        _dictation = event.isFinal
+            ? current.commit(event.text)
+            : current.preview(event.text);
         _inputCtrl.text = _dictation!.text;
-        _inputCtrl.selection = TextSelection.collapsed(offset: _inputCtrl.text.length);
+        _inputCtrl.selection = TextSelection.collapsed(
+          offset: _inputCtrl.text.length,
+        );
         _syncInputEmpty();
         if (event.isFinal) setState(() => _listening = false);
       },
@@ -1112,9 +1143,8 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
     if (_isGroup && _members.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('群成员都已被删除，请重建这个群聊')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('群成员都已被删除，请重建这个群聊')));
       return;
     }
     if (images.isNotEmpty &&
@@ -1232,23 +1262,29 @@ class _ChatScreenState extends State<ChatScreen> {
       if (targets.isEmpty) return;
     }
     setState(() {
-      _messages.add(ChatMessage(
-        role: 'user',
-        content: text,
-        timestamp: now,
-        images: images,
-      ));
+      _messages.add(
+        ChatMessage(
+          role: 'user',
+          content: text,
+          timestamp: now,
+          images: images,
+        ),
+      );
       if (_isGroup) {
         final m = _members[targets.first];
-        _messages.add(ChatMessage(
-          role: 'assistant',
-          content: '',
-          timestamp: now,
-          senderId: m.id,
-          senderName: m.name,
-        ));
+        _messages.add(
+          ChatMessage(
+            role: 'assistant',
+            content: '',
+            timestamp: now,
+            senderId: m.id,
+            senderName: m.name,
+          ),
+        );
       } else {
-        _messages.add(ChatMessage(role: 'assistant', content: '', timestamp: now));
+        _messages.add(
+          ChatMessage(role: 'assistant', content: '', timestamp: now),
+        );
       }
       _generating = true;
       _followScroll = true;
@@ -1336,13 +1372,15 @@ class _ChatScreenState extends State<ChatScreen> {
     _continuationNudge = true;
     setState(() {
       final m = _members[targets.first];
-      _messages.add(ChatMessage(
-        role: 'assistant',
-        content: '',
-        timestamp: DateTime.now().millisecondsSinceEpoch,
-        senderId: m.id,
-        senderName: m.name,
-      ));
+      _messages.add(
+        ChatMessage(
+          role: 'assistant',
+          content: '',
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+          senderId: m.id,
+          senderName: m.name,
+        ),
+      );
       _generating = true;
       _followScroll = true;
       _msgCache.clear();
@@ -1368,13 +1406,15 @@ class _ChatScreenState extends State<ChatScreen> {
         // 为下一位成员追加空占位（sender 随消息持久化）
         final m = _members[targets[k]];
         setState(() {
-          _messages.add(ChatMessage(
-            role: 'assistant',
-            content: '',
-            timestamp: DateTime.now().millisecondsSinceEpoch,
-            senderId: m.id,
-            senderName: m.name,
-          ));
+          _messages.add(
+            ChatMessage(
+              role: 'assistant',
+              content: '',
+              timestamp: DateTime.now().millisecondsSinceEpoch,
+              senderId: m.id,
+              senderName: m.name,
+            ),
+          );
           _msgCache.clear();
           ChatIndexCache.instance.invalidate();
         });
@@ -1383,7 +1423,11 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       final g = _group;
       if (g != null) {
-        final next = advanceHostTurn(_members.length, _hostRoster(), targets[k]);
+        final next = advanceHostTurn(
+          _members.length,
+          _hostRoster(),
+          targets[k],
+        );
         if (next != g.turnIndex) {
           _group = g.withTurnIndex(next);
           Storage.saveGroup(_group!); // 不 await，尽快落盘
@@ -1575,14 +1619,15 @@ class _ChatScreenState extends State<ChatScreen> {
     final user = (preamble == null || preamble.trim().isEmpty)
         ? transcript
         : '已有摘要：${preamble.trim()}\n\n'
-            '以下是尚未纳入摘要的更早对话，请把两者合并成一份新摘要：\n$transcript';
+              '以下是尚未纳入摘要的更早对话，请把两者合并成一份新摘要：\n$transcript';
     try {
       final raw = await _api
           .summarize(
             baseUrl: AppSettings.baseUrl,
             apiKey: AppSettings.apiKey,
             model: AppSettings.model,
-            system: '你是对话摘要助手。把用户给出的早期对话压缩成不超过300字的中文摘要，'
+            system:
+                '你是对话摘要助手。把用户给出的早期对话压缩成不超过300字的中文摘要，'
                 '只保留关键情节、人物关系与未决事项，不要任何前缀或解释，直接输出摘要。',
             user: user,
             // v0.9.0：摘要同样走激活预设的完整参数集（含 top_p）
@@ -1617,14 +1662,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final ok = await _runSummarize();
     if (!mounted) return;
     setState(() => _summarizing = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(ok ? '已总结' : '总结未完成')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(ok ? '已总结' : '总结未完成')));
   }
 
   /// 进度条上的取消：掐掉摘要请求，本次跳过摘要（调用方继续原流程）。
   void _cancelSummarize() => _api.cancel();
-
 
   void _promptConfigureApi() {
     showDialog<void>(
@@ -1640,9 +1683,9 @@ class _ChatScreenState extends State<ChatScreen> {
           FilledButton(
             onPressed: () {
               Navigator.pop(ctx);
-              Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
+              Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
             },
             child: const Text('去设置'),
           ),
@@ -1690,9 +1733,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return false;
       setState(() {
         _isContinueGen = cont;
-        _genStartLen = cont &&
-                _messages.isNotEmpty &&
-                _messages.last.role == 'assistant'
+        _genStartLen =
+            cont && _messages.isNotEmpty && _messages.last.role == 'assistant'
             ? _messages.last.content.length
             : 0;
         _throttle.reset();
@@ -1734,8 +1776,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // 群聊整轮首个成员消费后，后续成员与自动继续不再计。
     if (_statsPending) {
       _statsPending = false;
-      final stats = (_hitStats ?? const HitStats())
-          .record(built.activated.map((a) => a.entryKey));
+      final stats = (_hitStats ?? const HitStats()).record(
+        built.activated.map((a) => a.entryKey),
+      );
       setState(() => _hitStats = stats);
       _save(force: true);
     }
@@ -1743,10 +1786,9 @@ class _ChatScreenState extends State<ChatScreen> {
     // 继续生成：在现有 messages 末尾附加 system 指令，结果追加到同一消息
     var toSend = List<PromptMessage>.of(built.messages);
     if (_isContinueGen) {
-      toSend.add(const PromptMessage(
-        role: 'system',
-        content: kContinueInstruction,
-      ));
+      toSend.add(
+        const PromptMessage(role: 'system', content: kContinueInstruction),
+      );
     }
     if (!_isContinueGen && AppSettings.webSearchEnabled) {
       final searched = await _attachWebSearch(toSend, token);
@@ -1761,8 +1803,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // 只用于统计估算（真实命中数取决于服务商，不会影响请求内容）。
     _lastCachedEstimate = _prevPrompt == null
         ? 0
-        : PromptAudit.analyze(current: toSend, previous: _prevPrompt)
-            .cacheableTokens;
+        : PromptAudit.analyze(
+            current: toSend,
+            previous: _prevPrompt,
+          ).cacheableTokens;
 
     // v0.34.0：这一段聊天可以有自己的采样参数；留空继续跟全局预设
     final gen = ChatGenSettings.resolve(_convId);
@@ -1847,10 +1891,10 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 组装本次发送的 prompt（单聊 / 群聊分流），带早期摘要。
   /// 硬裁剪兜底期间不带摘要（历史条数由 [_historyLimitOverride] 限 10）。
   PromptBuildResult _buildPrompt() => _buildWith(
-        _messages,
-        worldBooks: _worldBooks,
-        summaryText: _ctxHardTrim ? null : _summary?.text,
-      );
+    _messages,
+    worldBooks: _worldBooks,
+    summaryText: _ctxHardTrim ? null : _summary?.text,
+  );
 
   /// 按指定历史/世界书/摘要组装（实际发送、占用明细与压缩估算共用，
   /// 保证估算口径与真实发送完全一致）。
@@ -1865,8 +1909,9 @@ class _ChatScreenState extends State<ChatScreen> {
     final st = _stInjectionPlan();
     if (_isGroup) {
       final last = visible.isEmpty ? null : visible.last;
-      final speaker =
-          (last != null && last.role == 'assistant') ? last.senderName : null;
+      final speaker = (last != null && last.role == 'assistant')
+          ? last.senderName
+          : null;
       return PromptBuilder.buildGroup(
         members: _members,
         history: visible,
@@ -1920,11 +1965,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 三段之和恒等于完整组装的估算（展示与压缩阈值同口径）。
   ContextBreakdown? _contextBreakdown() {
     if (!_canBuildPrompt) return null;
-    final bare = _buildWith(
-      _messages,
-      worldBooks: const [],
-      summaryText: null,
-    );
+    final bare = _buildWith(_messages, worldBooks: const [], summaryText: null);
     final withWb = _buildWith(
       _messages,
       worldBooks: _worldBooks,
@@ -2018,14 +2059,14 @@ class _ChatScreenState extends State<ChatScreen> {
       completionTokens: (m.completionTokens ?? 0) + c,
       tokensEstimated: m.tokensEstimated || est,
       // v0.21.0：记下这条回复用的模型名（气泡下方展示）
-      model: AppSettings.model.trim().isEmpty
-          ? null
-          : AppSettings.model.trim(),
+      model: AppSettings.model.trim().isEmpty ? null : AppSettings.model.trim(),
       // v0.35.0：按前缀估算这次有多少输入命中提示词缓存（统计页用）
       cachedPromptTokens: _lastCachedEstimate <= 0
           ? m.cachedPromptTokens
-          : ((m.cachedPromptTokens ?? 0) + _lastCachedEstimate)
-              .clamp(0, (m.promptTokens ?? 0) + p),
+          : ((m.cachedPromptTokens ?? 0) + _lastCachedEstimate).clamp(
+              0,
+              (m.promptTokens ?? 0) + p,
+            ),
     );
   }
 
@@ -2173,14 +2214,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
     setState(() {
       _messages.removeAt(idx);
-      _messages.add(ChatMessage(
-        role: 'assistant',
-        content: '',
-        timestamp: DateTime.now().millisecondsSinceEpoch,
-        // 群聊：新占位沿用失败消息的发言者
-        senderId: failed.senderId,
-        senderName: failed.senderName,
-      ));
+      _messages.add(
+        ChatMessage(
+          role: 'assistant',
+          content: '',
+          timestamp: DateTime.now().millisecondsSinceEpoch,
+          // 群聊：新占位沿用失败消息的发言者
+          senderId: failed.senderId,
+          senderName: failed.senderName,
+        ),
+      );
       _generating = true;
       _followScroll = true;
       _msgCache.clear();
@@ -2274,10 +2317,8 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _openChatPreset() async {
     await Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => ChatPresetScreen(
-          convId: _convId,
-          chatTitle: _chatTitle,
-        ),
+        builder: (_) =>
+            ChatPresetScreen(convId: _convId, chatTitle: _chatTitle),
       ),
     );
     if (!mounted) return;
@@ -2449,17 +2490,20 @@ class _ChatScreenState extends State<ChatScreen> {
   void _showMenu() {
     final card = _card;
     if (!_isGroup && card == null) return;
-    final canRegen = !_generating &&
+    final canRegen =
+        !_generating &&
         _messages.isNotEmpty &&
         _messages.any((m) => m.role == 'user');
     final last = _messages.isEmpty ? null : _messages.last;
-    final canContinue = !_generating &&
+    final canContinue =
+        !_generating &&
         last != null &&
         last.role == 'assistant' &&
         last.content.isNotEmpty &&
         last.error == null;
     // 存在可总结历史时才显示（超窗的早期消息非空）
-    final canSummarize = !_generating &&
+    final canSummarize =
+        !_generating &&
         !_summarizing &&
         hasSummarizableHistory(_messages, _historyLimit);
     final presetSummary = ChatPresetOverrideStore.load(_convId).summary;
@@ -2474,9 +2518,7 @@ class _ChatScreenState extends State<ChatScreen> {
         SheetMenuGroup(
           label: '生成',
           icon: Icons.auto_awesome_outlined,
-          description: hasAltGreetings
-              ? '重新生成 / 继续生成 / 换开场白'
-              : '重新生成 / 继续生成',
+          description: hasAltGreetings ? '重新生成 / 继续生成 / 换开场白' : '重新生成 / 继续生成',
           children: [
             SheetMenuItem(
               icon: Icons.refresh_outlined,
@@ -2578,8 +2620,8 @@ class _ChatScreenState extends State<ChatScreen> {
               title: '作者注释',
               subtitle: _authorNote.isActive
                   ? (_authorNote.placement == AuthorNotePlacement.inChat
-                      ? '已启用 · 聊天内 深度 ${_authorNote.depth}'
-                      : '已启用 · 设定之后')
+                        ? '已启用 · 聊天内 深度 ${_authorNote.depth}'
+                        : '已启用 · 设定之后')
                   : '未启用 · 临时给模型的额外指令',
               onTap: () {
                 Navigator.pop(context);
@@ -2786,9 +2828,8 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     await Clipboard.setData(ClipboardData(text: text));
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('对话已复制到剪贴板')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('对话已复制到剪贴板')));
   }
 
   /// v0.16.0：导出成文件（.txt / .json）并交给系统分享。
@@ -2904,9 +2945,7 @@ class _ChatScreenState extends State<ChatScreen> {
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('导入聊天记录'),
-          content: Text(
-            '要导入 ${parsed.messages.length} 条消息吗？\n会接在当前这段对话的后面。',
-          ),
+          content: Text('要导入 ${parsed.messages.length} 条消息吗？\n会接在当前这段对话的后面。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -3023,8 +3062,9 @@ class _ChatScreenState extends State<ChatScreen> {
     var contextTokens = 0;
     if (_canBuildPrompt) {
       final built = _buildPrompt();
-      contextTokens =
-          estimateTokens(built.messages.map((m) => m.content).join('\n'));
+      contextTokens = estimateTokens(
+        built.messages.map((m) => m.content).join('\n'),
+      );
     }
 
     // v0.35.0：费用与缓存命中（价格取设置里的单价，没填就只显示 token）
@@ -3052,9 +3092,13 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               _statLine('消息条数', '$total'),
               _statLine(
-                  '输入消耗', hasUsage ? '${formatTokenCount(inSum)}$mark' : '0'),
+                '输入消耗',
+                hasUsage ? '${formatTokenCount(inSum)}$mark' : '0',
+              ),
               _statLine(
-                  '输出消耗', hasUsage ? '${formatTokenCount(outSum)}$mark' : '0'),
+                '输出消耗',
+                hasUsage ? '${formatTokenCount(outSum)}$mark' : '0',
+              ),
               _statLine(
                 '缓存命中',
                 hasUsage
@@ -3069,8 +3113,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 for (final row in agg.byModel) _modelStat(ctx, row),
               ],
-              _statLine(
-                  '发送前上下文', '${formatTokenCount(contextTokens)}（估算）'),
+              _statLine('发送前上下文', '${formatTokenCount(contextTokens)}（估算）'),
               if (price.configured && hasUsage) ...[
                 const Divider(height: 18),
                 _statLine('预计花费', '${formatMoney(usage.total)} 元'),
@@ -3118,8 +3161,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final scheme = Theme.of(ctx).colorScheme;
     final usage = row.hasUsage
         ? '输入 ${formatTokenCount(row.promptTokens)}'
-            '${row.approx ? '（估算）' : ''} · '
-            '输出 ${formatTokenCount(row.completionTokens)}'
+              '${row.approx ? '（估算）' : ''} · '
+              '输出 ${formatTokenCount(row.completionTokens)}'
         : '没有用量记录';
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -3220,12 +3263,16 @@ class _ChatScreenState extends State<ChatScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              _statLine('系统提示（角色卡+规则）',
-                  '≈${formatTokenCount(bd.systemTokens)}'),
+              _statLine(
+                '系统提示（角色卡+规则）',
+                '≈${formatTokenCount(bd.systemTokens)}',
+              ),
               _statLine('世界书', '≈${formatTokenCount(bd.worldBookTokens)}'),
               _statLine('摘要', '≈${formatTokenCount(bd.summaryTokens)}'),
-              _statLine('历史 ${bd.historyCount} 条',
-                  '≈${formatTokenCount(bd.historyTokens)}'),
+              _statLine(
+                '历史 ${bd.historyCount} 条',
+                '≈${formatTokenCount(bd.historyTokens)}',
+              ),
               const Divider(height: 18),
               _statLine('合计', '≈${formatTokenCount(total)} tokens'),
               if (window > 0) ...[
@@ -3332,8 +3379,9 @@ class _ChatScreenState extends State<ChatScreen> {
         for (final a in _lastActivated) {
           bySource.update(a.source, (v) => v + 1, ifAbsent: () => 1);
         }
-        final sourceLine =
-            bySource.entries.map((e) => '${e.key} ${e.value} 条').join('、');
+        final sourceLine = bySource.entries
+            .map((e) => '${e.key} ${e.value} 条')
+            .join('、');
         final hitRows = _hitRateRows();
         final scheme = Theme.of(ctx).colorScheme;
         return AlertDialog(
@@ -3345,14 +3393,18 @@ class _ChatScreenState extends State<ChatScreen> {
               Text(
                 '共激活 ${_lastActivated.length} 个世界词条目',
                 style: const TextStyle(
-                    fontSize: 13, fontWeight: FontWeight.w600),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               if (sourceLine.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
                   '来源：$sourceLine',
                   style: TextStyle(
-                      fontSize: 12, color: scheme.onSurfaceVariant),
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ],
               // 本对话命中率：命中过的条目各一行「名字 3/12 · 25%」
@@ -3360,8 +3412,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 const SizedBox(height: 10),
                 const Text(
                   '本对话命中率',
-                  style: TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 4),
                 ConstrainedBox(
@@ -3372,8 +3423,7 @@ class _ChatScreenState extends State<ChatScreen> {
                       children: [
                         for (final row in hitRows)
                           Padding(
-                            padding:
-                                const EdgeInsets.symmetric(vertical: 2),
+                            padding: const EdgeInsets.symmetric(vertical: 2),
                             child: Text(
                               row,
                               style: TextStyle(
@@ -3463,6 +3513,8 @@ class _ChatScreenState extends State<ChatScreen> {
       AppSettings.richTextEnabled,
       _theme?.id ?? '',
       _theme?.customCss.hashCode ?? 0,
+      _theme?.background ?? '',
+      Object.hashAll(_themeAssets.keys),
     );
     if (cacheToken != _cacheToken) {
       _cacheToken = cacheToken;
@@ -3477,155 +3529,278 @@ class _ChatScreenState extends State<ChatScreen> {
       ChatIndexCache.instance.invalidate();
     }
 
-    // 高级前端渲染：有 /chat 挂载或主题脚本时才盖 overlay；
-    // 默认关着时这个条件恒为 false，聊天页不会多出任何 WebView。
-    final hasThemeFrame = AppSettings.advancedRenderingEnabled &&
+    // 高级前端渲染：有 /chat 挂载或主题脚本时才盖 overlay。
+    // 总开关关着时这个条件为 false，聊天页不会多出任何 WebView。
+    final hasThemeFrame =
+        AppSettings.advancedRenderingEnabled &&
         AppSettings.themeJavascriptEnabled &&
         (_theme?.hasJs ?? false);
-    final showHtmlOverlay = AppSettings.advancedRenderingEnabled &&
+    final showHtmlOverlay =
+        AppSettings.advancedRenderingEnabled &&
         (_chatMounts.isNotEmpty || hasThemeFrame);
+    // 总开关打开且有有效主题（未绑定则默认图书馆）时铺背景层。
+    final showChatBackground =
+        AppSettings.advancedRenderingEnabled && _theme != null;
+    // 总开关打开：浮动磨砂顶栏 + 半透明输入栏。关掉则仍是 v0.47 不透明顶栏和胶囊。
+    final frostedChrome = AppSettings.advancedRenderingEnabled;
+    final backgroundAsset = _theme?.background;
+    final backgroundDataUri = backgroundAsset == null
+        ? null
+        : _themeAssets[backgroundAsset];
     final media = MediaQuery.of(context);
     // 浮动输入栏实测前用保守估计；测到后列表留白与插件 inset 一起更新。
-    final composerReserve = _floatingBarHeight ??
+    final composerReserve =
+        _floatingBarHeight ??
         (_floatingBarFallbackHeight + media.padding.bottom);
     final listBottomPadding = composerReserve + 12;
     final htmlBottomInset = composerReserve;
     _scheduleFloatingBarMeasure();
 
-    return Scaffold(
-      appBar: AppBar(
-        // surface 底、无阴影；返回描边箭头；标题 17sp w700（群聊/单聊通用）
-        titleSpacing: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_outlined, size: 22),
-          tooltip: MaterialLocalizations.of(context).backButtonTooltip,
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
-        title: Row(
-          children: [
-            if (_isGroup) ...[
-              const Icon(Icons.groups_outlined, size: 26),
-              const SizedBox(width: 10),
-            ] else ...[
-              // v0.45.0：点标题栏头像直接进编辑页
-              GestureDetector(
-                onTap: _editCharacter,
-                behavior: HitTestBehavior.opaque,
-                child: CharacterAvatar(
-                  id: card!.id,
-                  name: card.name,
-                  size: 34,
+    final darkChrome =
+        Theme.of(context).brightness == Brightness.dark || showChatBackground;
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemStatusBarContrastEnforced: false,
+      statusBarIconBrightness: (frostedChrome && darkChrome)
+          ? Brightness.light
+          : Brightness.dark,
+      statusBarBrightness: (frostedChrome && darkChrome)
+          ? Brightness.dark
+          : Brightness.light,
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        backgroundColor: (showChatBackground || frostedChrome)
+            ? Colors.transparent
+            : null,
+        extendBodyBehindAppBar: frostedChrome,
+        appBar: frostedChrome
+            ? AppBar(
+                backgroundColor: Colors.transparent,
+                elevation: 0,
+                scrolledUnderElevation: 0,
+                toolbarHeight: 0,
+                systemOverlayStyle: overlayStyle,
+              )
+            : AppBar(
+                // surface 底、无阴影；返回描边箭头；标题 17sp w700（群聊/单聊通用）
+                titleSpacing: 0,
+                leading: IconButton(
+                  icon: const Icon(Icons.arrow_back_outlined, size: 22),
+                  tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+                  onPressed: () => Navigator.of(context).maybePop(),
                 ),
-              ),
-              const SizedBox(width: 10),
-            ],
-            Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: _showChatList,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
-                  child: Row(
-                    children: [
-                      Flexible(
-                        child: Text(
-                          _chatTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: AppType.chatTitle,
-                            fontWeight: FontWeight.w700,
+                title: Row(
+                  children: [
+                    if (_isGroup) ...[
+                      const Icon(Icons.groups_outlined, size: 26),
+                      const SizedBox(width: 10),
+                    ] else ...[
+                      // v0.45.0：点标题栏头像直接进编辑页
+                      GestureDetector(
+                        onTap: _editCharacter,
+                        behavior: HitTestBehavior.opaque,
+                        child: CharacterAvatar(
+                          id: card!.id,
+                          name: card.name,
+                          size: 34,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                    ],
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _showChatList,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  _chatTitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: AppType.chatTitle,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 2),
+                              Icon(
+                                Icons.expand_more_outlined,
+                                size: 18,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ],
                           ),
                         ),
                       ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.expand_more_outlined,
-                        size: 18,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+                actions: [
+                  IconButton(
+                    icon: const Icon(Icons.more_vert_outlined, size: 22),
+                    tooltip: '更多',
+                    onPressed: _showMenu,
+                  ),
+                ],
               ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.more_vert_outlined, size: 22),
-            tooltip: '更多',
-            onPressed: _showMenu,
-          ),
-        ],
-      ),
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // 消息列表铺满 body，最后再按浮动输入栏实测高度留白。
-          GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTap: () => FocusScope.of(context).unfocus(),
-            child: NotificationListener<ScrollNotification>(
-              onNotification: _onScrollNotification,
-              child: Builder(builder: (context) {
-                final start = _messages.length > _visibleCount
-                    ? _messages.length - _visibleCount
-                    : 0;
-                final headerCount = start > 0 ? 1 : 0;
-                return ListView.builder(
-                  controller: _scrollCtrl,
-                  padding: EdgeInsets.fromLTRB(14, 12, 14, listBottomPadding),
-                  itemCount: _messages.length - start + headerCount,
-                  itemBuilder: (context, raw) {
-                    if (headerCount == 1 && raw == 0) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 10),
-                        child: Center(
-                          child: Text(
-                            '上面还有 $start 条更早的消息 · 上滑加载',
-                            style: TextStyle(
-                              fontSize: AppType.caption,
-                              color: scheme.onSurfaceVariant,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 主题聊天背景：第一层，位于列表 / overlay / 浮动输入栏下方。
+            // IgnorePointer 保证列表照常滚动、输入栏照常点击；AppBar 在 body 之外。
+            if (showChatBackground)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final themeCss = _theme!.customCss;
+                      final raster = AdvancedRendering.bytesFromDataUri(
+                        backgroundDataUri,
+                      );
+                      // 位图背景用 Flutter 铺满，不依赖 Android WebView 的文档高度。
+                      // 只有纯 CSS 背景（或主题 CSS 可能改底色）时才再盖一层 WebView。
+                      final needCssLayer = themeCss.trim().isNotEmpty;
+                      return Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Positioned.fill(
+                            child: ColoredBox(
+                              color: Theme.of(context).scaffoldBackgroundColor,
                             ),
                           ),
-                        ),
+                          if (raster != null && raster.isNotEmpty)
+                            Positioned.fill(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  image: DecorationImage(
+                                    image: MemoryImage(raster),
+                                    fit: BoxFit.cover,
+                                    alignment: Alignment.center,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          if (needCssLayer || raster == null)
+                            Positioned.fill(
+                              child: HtmlPluginView(
+                                document:
+                                    AdvancedRendering.buildChatBackgroundDocument(
+                                      themeCss: themeCss,
+                                      // 位图已由 Flutter 铺满：不要再让短 WebView 画一遍图。
+                                      backgroundDataUri: raster == null
+                                          ? backgroundDataUri
+                                          : null,
+                                      assetDataUris: _themeAssets,
+                                      minHeightPx: constraints.maxHeight,
+                                      textColor: AdvancedRendering.cssColor(
+                                        scheme.onSurface.toARGB32(),
+                                      ),
+                                    ),
+                                enableJs: false,
+                                fill: true,
+                              ),
+                            ),
+                        ],
                       );
-                    }
-                    final i = start + raw - headerCount;
-                    final m = _messages[i];
-                    // 流式期间只有末条 AI 气泡随数据更新，不进缓存
-                    final streaming = _generating &&
-                        i == _messages.length - 1 &&
-                        m.role == 'assistant';
-                    if (streaming) return _buildMessage(scheme, m, i);
-                    final cached = _msgCache[m];
-                    if (cached != null) return cached;
-                    final w = _buildMessage(scheme, m, i);
-                    _msgCache[m] = w;
-                    return w;
+                    },
+                  ),
+                ),
+              )
+            else if (frostedChrome)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: Theme.of(context).scaffoldBackgroundColor,
+                ),
+              ),
+            // 消息列表铺满 body，最后再按浮动输入栏实测高度留白。
+            GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => FocusScope.of(context).unfocus(),
+              child: NotificationListener<ScrollNotification>(
+                onNotification: _onScrollNotification,
+                child: Builder(
+                  builder: (context) {
+                    final start = _messages.length > _visibleCount
+                        ? _messages.length - _visibleCount
+                        : 0;
+                    final headerCount = start > 0 ? 1 : 0;
+                    return ListView.builder(
+                      controller: _scrollCtrl,
+                      padding: EdgeInsets.fromLTRB(
+                        14,
+                        frostedChrome
+                            ? media.padding.top + 6 + 40 + 8 + 10
+                            : 12,
+                        14,
+                        listBottomPadding,
+                      ),
+                      itemCount: _messages.length - start + headerCount,
+                      itemBuilder: (context, raw) {
+                        if (headerCount == 1 && raw == 0) {
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Center(
+                              child: Text(
+                                '上面还有 $start 条更早的消息 · 上滑加载',
+                                style: TextStyle(
+                                  fontSize: AppType.caption,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        final i = start + raw - headerCount;
+                        final m = _messages[i];
+                        // 流式期间只有末条 AI 气泡随数据更新，不进缓存
+                        final streaming =
+                            _generating &&
+                            i == _messages.length - 1 &&
+                            m.role == 'assistant';
+                        if (streaming) return _buildMessage(scheme, m, i);
+                        final cached = _msgCache[m];
+                        if (cached != null) return cached;
+                        final w = _buildMessage(scheme, m, i);
+                        _msgCache[m] = w;
+                        return w;
+                      },
+                    );
                   },
-                );
-              }),
+                ),
+              ),
             ),
-          ),
-          if (showHtmlOverlay)
-            ChatHtmlOverlay(
-              fragments: _chatMounts,
-              theme: _theme,
-              themeJsEnabled: AppSettings.themeJavascriptEnabled,
-              textColor: scheme.onSurface,
-              backgroundColor: scheme.surface,
-              bottomInset: htmlBottomInset,
+            if (showHtmlOverlay)
+              ChatHtmlOverlay(
+                fragments: _chatMounts,
+                theme: _theme,
+                themeJsEnabled: AppSettings.themeJavascriptEnabled,
+                textColor: scheme.onSurface,
+                backgroundColor: scheme.surface,
+                bottomInset: htmlBottomInset,
+              ),
+            // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: _buildInputBar(scheme),
             ),
-          // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: _buildInputBar(scheme),
-          ),
-        ],
+            if (frostedChrome)
+              Positioned(
+                top: 0,
+                left: 0,
+                right: 0,
+                child: _buildFloatingHeader(scheme),
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -3648,38 +3823,61 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  /// 气泡正文：HTML（总开关开 + 确实像 HTML）→ 富文本 → 纯文本。
+  /// 主题绑定后，纯文本 / HTML 都走同一个 HTML 气泡；流式末条例外。
+  bool _shouldUseHtmlBody(
+    String text, {
+    required bool isUser,
+    required bool isLast,
+  }) {
+    if (_generating && isLast && !isUser) return false;
+    return AdvancedRendering.shouldRenderMessageHtml(
+      text: text,
+      advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
+      themeBound: AppSettings.advancedRenderingEnabled && _theme != null,
+    );
+  }
+
+  /// 气泡正文：HTML → 富文本 → 纯文本。
   /// 流式中的最后一条 AI 消息继续用富文本，避免每个 token 重建 WebView。
-  Widget _buildMessageBody(ColorScheme scheme, ChatMessage m, bool isLast) {
+  Widget _buildMessageBody(
+    ColorScheme scheme,
+    ChatMessage m,
+    bool isLast, {
+    required String text,
+    required bool htmlBody,
+  }) {
     final isUser = m.role == 'user';
-    final text = DisplayRegexLibrary.apply(m.content, isUser: isUser);
-    final streaming = _generating && isLast && !isUser;
     final richStyle = TextStyle(
       fontSize: AppSettings.chatFontSize,
       height: 1.5,
       color: scheme.onSurface,
     );
-    if (!streaming &&
-        AdvancedRendering.shouldRenderMessageHtml(
-          text: text,
-          advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
-        )) {
-      final background = isUser
-          ? Color.alphaBlend(
-              scheme.primary.withValues(alpha: 0.10),
-              scheme.surface,
-            )
-          : scheme.surface;
+    if (htmlBody) {
+      final rendered = AdvancedRendering.looksLikeHtml(text)
+          ? text
+          : AdvancedRendering.escapePlainTextAsHtml(text);
+      final userBackground = Color.alphaBlend(
+        scheme.primary.withValues(alpha: 0.10),
+        scheme.surface,
+      );
       return HtmlMessageView(
-        html: text,
+        html: rendered,
+        role: isUser ? 'user' : 'assistant',
         themeCss: _theme?.customCss ?? '',
+        assetDataUris: _themeAssets,
         enableJs: AdvancedRendering.shouldEnableMessageJs(
           advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
           bubbleJavascriptEnabled: AppSettings.bubbleJavascriptEnabled,
         ),
         textStyle: richStyle,
-        backgroundColor: background,
+        backgroundColor: scheme.surface,
         textColor: scheme.onSurface,
+        surfaceColor: scheme.surface,
+        primaryColor: scheme.primary,
+        outlineColor: scheme.outline,
+        userBackgroundColor: userBackground,
+        assistantBackgroundColor: scheme.surface,
+        hasBackground: _theme?.hasBackground == true,
       );
     }
     if (AppSettings.richTextEnabled) {
@@ -3704,15 +3902,13 @@ class _ChatScreenState extends State<ChatScreen> {
       return const [];
     }
     final surface = atStart ? '/messages/start' : '/messages/end';
-    final isLastOfRole =
-        !_messages.skip(index + 1).any((other) => other.role == m.role);
+    final isLastOfRole = !_messages
+        .skip(index + 1)
+        .any((other) => other.role == m.role);
     return [
       for (final fragment in _messageMounts)
         if (fragment.mount.surface == surface &&
-            fragment.matchesMessage(
-              role: m.role,
-              isLastOfRole: isLastOfRole,
-            ))
+            fragment.matchesMessage(role: m.role, isLastOfRole: isLastOfRole))
           fragment,
     ];
   }
@@ -3722,10 +3918,7 @@ class _ChatScreenState extends State<ChatScreen> {
     required bool atStart,
   }) {
     return Padding(
-      padding: EdgeInsets.only(
-        top: atStart ? 0 : 6,
-        bottom: atStart ? 6 : 0,
-      ),
+      padding: EdgeInsets.only(top: atStart ? 0 : 6, bottom: atStart ? 6 : 0),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
         child: HtmlPluginView(
@@ -3748,41 +3941,54 @@ class _ChatScreenState extends State<ChatScreen> {
     final style = MessageLayoutStyle.of(layout, isUser: isUser);
     final novel = layout == ChatLayout.novel;
     final senderLabel = isUser ? '' : _senderLabelOf(m);
+    // 只在这里判定一次：同一个结果决定「要不要原生气泡壳」和「正文用不用 WebView」。
+    final messageText = DisplayRegexLibrary.apply(m.content, isUser: isUser);
+    final htmlBody = _shouldUseHtmlBody(
+      messageText,
+      isUser: isUser,
+      isLast: isLast,
+    );
 
     // 气泡令牌：用户 = accent 10% 淡底、右侧、圆角 16（右下 4）；
     // 角色 = surface 底 + hairline 描边、左侧、圆角 16（左下 4）；无阴影。
+    // HTML 气泡由主题 CSS 完整拥有：不画原生壳、不加原生 padding，只留
+    // 对齐 / 最大宽度 / 外边距等布局。
     Widget bubble = Container(
       margin: EdgeInsets.symmetric(vertical: style.verticalMargin),
-      padding: EdgeInsets.symmetric(
-        horizontal: style.horizontalPadding,
-        vertical: style.verticalPadding,
-      ),
+      padding: htmlBody
+          ? EdgeInsets.zero
+          : EdgeInsets.symmetric(
+              horizontal: style.horizontalPadding,
+              vertical: style.verticalPadding,
+            ),
       constraints: BoxConstraints(
         maxWidth: MediaQuery.of(context).size.width * style.maxWidthFactor,
       ),
-      decoration: style.bubble
-          ? BoxDecoration(
-              color: isUser
-                  ? scheme.primary.withValues(alpha: 0.10)
-                  : scheme.surface,
-              border: isUser ? null : Border.all(color: scheme.outline),
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(16),
-                topRight: const Radius.circular(16),
-                bottomLeft: Radius.circular(isUser ? 16 : 4),
-                bottomRight: Radius.circular(isUser ? 4 : 16),
-              ),
-            )
-          : (style.userAccentBar
-              ? BoxDecoration(
-                  border: Border(
-                    left: BorderSide(
-                      color: scheme.primary.withValues(alpha: 0.35),
-                      width: 3,
+      decoration: htmlBody
+          ? null
+          : (style.bubble
+                ? BoxDecoration(
+                    color: isUser
+                        ? scheme.primary.withValues(alpha: 0.10)
+                        : scheme.surface,
+                    border: isUser ? null : Border.all(color: scheme.outline),
+                    borderRadius: BorderRadius.only(
+                      topLeft: const Radius.circular(16),
+                      topRight: const Radius.circular(16),
+                      bottomLeft: Radius.circular(isUser ? 16 : 4),
+                      bottomRight: Radius.circular(isUser ? 4 : 16),
                     ),
-                  ),
-                )
-              : null),
+                  )
+                : (style.userAccentBar
+                      ? BoxDecoration(
+                          border: Border(
+                            left: BorderSide(
+                              color: scheme.primary.withValues(alpha: 0.35),
+                              width: 3,
+                            ),
+                          ),
+                        )
+                      : null)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -3836,17 +4042,20 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                Text('思考中…',
-                    style: TextStyle(color: scheme.onSurfaceVariant)),
+                Text('思考中…', style: TextStyle(color: scheme.onSurfaceVariant)),
               ],
             )
           else ...[
-            for (final fragment
-                in _messageMountsFor(m, index, atStart: true))
+            for (final fragment in _messageMountsFor(m, index, atStart: true))
               _buildBubbleMount(fragment, atStart: true),
-            _buildMessageBody(scheme, m, isLast),
-            for (final fragment
-                in _messageMountsFor(m, index, atStart: false))
+            _buildMessageBody(
+              scheme,
+              m,
+              isLast,
+              text: messageText,
+              htmlBody: htmlBody,
+            ),
+            for (final fragment in _messageMountsFor(m, index, atStart: false))
               _buildBubbleMount(fragment, atStart: false),
           ],
           if (m.error != null) ...[
@@ -3858,7 +4067,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   child: Text(
                     m.error!,
                     style: TextStyle(
-                        color: scheme.error, fontSize: 13, height: 1.4),
+                      color: scheme.error,
+                      fontSize: 13,
+                      height: 1.4,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -3866,7 +4078,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   onPressed: () => _retry(m),
                   style: TextButton.styleFrom(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 4),
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
                     minimumSize: Size.zero,
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
@@ -3896,8 +4110,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     // 长按 → 消息操作；最后一条 AI 消息再套横滑切换变体
     bubble = GestureDetector(
-      onLongPress:
-          m.content.isEmpty ? null : () => _showMessageActions(m),
+      onLongPress: m.content.isEmpty ? null : () => _showMessageActions(m),
       child: bubble,
     );
     // v0.24.0：对模型隐藏的消息视觉上淡化，避免误以为还在发给模型。
@@ -3957,7 +4170,9 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final bubbleWithMeta = Align(
-      alignment: style.alignRight ? Alignment.centerRight : Alignment.centerLeft,
+      alignment: style.alignRight
+          ? Alignment.centerRight
+          : Alignment.centerLeft,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: style.alignRight
@@ -3987,7 +4202,8 @@ class _ChatScreenState extends State<ChatScreen> {
                 ],
               ),
             ),
-          bubble,          if (m.hidden)
+          bubble,
+          if (m.hidden)
             Padding(
               padding: const EdgeInsets.only(top: 2, left: 6, right: 6),
               child: Row(
@@ -4015,7 +4231,9 @@ class _ChatScreenState extends State<ChatScreen> {
               child: Text(
                 infoLine,
                 style: TextStyle(
-                    fontSize: AppType.meta, color: scheme.onSurfaceVariant),
+                  fontSize: AppType.meta,
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
             ),
           if (isUser && showTs)
@@ -4059,8 +4277,7 @@ class _ChatScreenState extends State<ChatScreen> {
               behavior: HitTestBehavior.opaque,
               onTap: _generating ? null : () => _switchVariant(m, i),
               child: Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
                 child: Container(
                   width: 6,
                   height: 6,
@@ -4090,7 +4307,8 @@ class _ChatScreenState extends State<ChatScreen> {
     if (m.content.isEmpty) return;
     final index = _messages.indexOf(m);
     if (index < 0) return;
-    final canRegen = index == _messages.length - 1 &&
+    final canRegen =
+        index == _messages.length - 1 &&
         m.role == 'assistant' &&
         !_generating &&
         _messages.take(index).any((x) => x.role == 'user');
@@ -4115,9 +4333,8 @@ class _ChatScreenState extends State<ChatScreen> {
             Navigator.pop(context);
             await Clipboard.setData(ClipboardData(text: m.content));
             if (!mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('已复制')),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('已复制')));
           },
         ),
         SheetMenuItem(
@@ -4256,7 +4473,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final count = _messages.length - index;
     final ok = await _confirmDelete(
       title: '删除这条及以后？',
-      body: '会把 $count 条消息放进回收站（含这一条），可以还原。'
+      body:
+          '会把 $count 条消息放进回收站（含这一条），可以还原。'
           '想保留前面的分支，可以用「从这里创建分支」。',
       confirmText: '删除 $count 条',
     );
@@ -4291,7 +4509,10 @@ class _ChatScreenState extends State<ChatScreen> {
     });
     _save(force: true);
     _followBottom();
-    _toastUndo('已删除 ${removed.length} 条，可在回收站还原', () => _restoreTrashBatch(batch!));
+    _toastUndo(
+      '已删除 ${removed.length} 条，可在回收站还原',
+      () => _restoreTrashBatch(batch!),
+    );
   }
 
   Future<void> _showTrash() {
@@ -4380,9 +4601,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// 打开对话内搜索（v0.24.0），选中结果后跳到那条消息。
   Future<void> _showSearch() async {
-    final name = _isGroup
-        ? (_group?.name ?? '群聊')
-        : (_card?.name ?? '角色');
+    final name = _isGroup ? (_group?.name ?? '群聊') : (_card?.name ?? '角色');
     final picked = await showChatSearchSheet(
       context,
       messages: _messages,
@@ -4471,10 +4690,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     final picked = await Navigator.of(context).push<ChatInfo>(
       MaterialPageRoute<ChatInfo>(
-        builder: (_) => ChatTreeScreen(
-          ownerId: _ownerId,
-          currentConvId: _convId,
-        ),
+        builder: (_) =>
+            ChatTreeScreen(ownerId: _ownerId, currentConvId: _convId),
       ),
     );
     if (picked == null || !mounted) return;
@@ -4536,13 +4753,15 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     if (!mounted) return;
     _toast('已创建分支「$name」（共 ${copied.length} 条）');
-    _openChat(ChatInfo(
-      id: id,
-      name: name,
-      messageCount: copied.length,
-      parentId: _convId,
-      forkIndex: index,
-    ));
+    _openChat(
+      ChatInfo(
+        id: id,
+        name: name,
+        messageCount: copied.length,
+        parentId: _convId,
+        forkIndex: index,
+      ),
+    );
   }
 
   /// 加入 / 取消书签
@@ -4678,6 +4897,157 @@ class _ChatScreenState extends State<ChatScreen> {
     return '${two(t.month)}-${two(t.day)} $hm';
   }
 
+  /// 磨砂玻璃底：给浮动顶栏按钮 / 标题胶囊 / 半透明输入栏用。
+  /// 只用 Flutter BackdropFilter，不写 WebView CSS backdrop-filter。
+  Widget _frostedGlass({
+    required BorderRadius borderRadius,
+    required Widget child,
+    required bool dark,
+  }) {
+    final fill = dark
+        ? const Color.fromRGBO(20, 18, 22, 0.48)
+        : const Color.fromRGBO(255, 255, 255, 0.55);
+    final hairline = dark
+        ? Colors.white.withValues(alpha: 0.12)
+        : Colors.black.withValues(alpha: 0.08);
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: borderRadius,
+            border: Border.all(color: hairline),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+
+  /// AR 打开时的浮动磨砂顶栏：圆返回钮、收缩的头像+标题胶囊、圆「更多」钮。
+  /// 背景（含状态栏区域）从缝隙里透出来；消息上滑时从顶栏背后经过。
+  Widget _buildFloatingHeader(ColorScheme scheme) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final card = _card;
+    const radius = BorderRadius.all(Radius.circular(22));
+    Widget circle({
+      required Widget icon,
+      required VoidCallback onTap,
+      String? tooltip,
+    }) {
+      final btn = _frostedGlass(
+        borderRadius: radius,
+        dark: dark,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: IconButton(
+            padding: EdgeInsets.zero,
+            visualDensity: VisualDensity.compact,
+            tooltip: tooltip,
+            onPressed: onTap,
+            icon: icon,
+          ),
+        ),
+      );
+      return btn;
+    }
+
+    final titleText = Text(
+      _chatTitle,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: AppType.chatTitle,
+        fontWeight: FontWeight.w700,
+      ),
+    );
+
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+        child: Row(
+          children: [
+            circle(
+              icon: Icon(
+                Icons.arrow_back_outlined,
+                size: 22,
+                color: scheme.onSurface,
+              ),
+              tooltip: MaterialLocalizations.of(context).backButtonTooltip,
+              onTap: () => Navigator.of(context).maybePop(),
+            ),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _frostedGlass(
+                  borderRadius: radius,
+                  dark: dark,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(6, 6, 10, 6),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_isGroup)
+                          Icon(
+                            Icons.groups_outlined,
+                            size: 28,
+                            color: scheme.onSurface,
+                          )
+                        else if (card != null)
+                          GestureDetector(
+                            onTap: _editCharacter,
+                            behavior: HitTestBehavior.opaque,
+                            child: CharacterAvatar(
+                              id: card.id,
+                              name: card.name,
+                              size: 30,
+                            ),
+                          ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: _showChatList,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(child: titleText),
+                                Icon(
+                                  Icons.expand_more_outlined,
+                                  size: 18,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            circle(
+              icon: Icon(
+                Icons.more_vert_outlined,
+                size: 22,
+                color: scheme.onSurface,
+              ),
+              tooltip: '更多',
+              onTap: _showMenu,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildInputBar(ColorScheme scheme) {
     final replies = AppSettings.quickReplies;
     // 显示快捷回复开关默认关；关闭时整排完全不渲染（不占位）
@@ -4726,11 +5096,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       ActionChip(
                         label: Text(
                           replies[i],
-                          style:
-                              const TextStyle(fontSize: AppType.caption),
+                          style: const TextStyle(fontSize: AppType.caption),
                         ),
-                        onPressed:
-                            _generating ? null : () => _sendText(replies[i]),
+                        onPressed: _generating
+                            ? null
+                            : () => _sendText(replies[i]),
                       ),
                     ],
                   ],
@@ -4808,29 +5178,46 @@ class _ChatScreenState extends State<ChatScreen> {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final busy = _generating || _summarizing;
     final pillColor = dark ? const Color(0xFF2A2824) : Colors.white;
-    final circleColor =
-        dark ? const Color(0xFF3A3733) : const Color(0xFFF0EFEC);
+    final circleColor = dark
+        ? const Color(0xFF3A3733)
+        : const Color(0xFFF0EFEC);
     final disabledFill = circleColor.withValues(alpha: 0.55);
+    final frosted = AppSettings.advancedRenderingEnabled;
+    final controlFill = frosted
+        ? circleColor.withValues(alpha: dark ? 0.45 : 0.55)
+        : circleColor;
 
-    return Container(
+    final pill = Container(
       constraints: const BoxConstraints(minHeight: _composerPillHeight),
       padding: const EdgeInsets.all(_composerPillPadding),
-      decoration: BoxDecoration(
-        color: pillColor,
-        borderRadius: BorderRadius.circular(28),
-        border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.06)
-              : Colors.black.withValues(alpha: 0.05),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
-            blurRadius: dark ? 16 : 12,
-            offset: const Offset(0, 3),
-          ),
-        ],
-      ),
+      decoration: frosted
+          ? BoxDecoration(
+              color: dark
+                  ? const Color.fromRGBO(20, 18, 22, 0.48)
+                  : const Color.fromRGBO(255, 255, 255, 0.55),
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.12)
+                    : Colors.black.withValues(alpha: 0.08),
+              ),
+            )
+          : BoxDecoration(
+              color: pillColor,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: dark
+                    ? Colors.white.withValues(alpha: 0.06)
+                    : Colors.black.withValues(alpha: 0.05),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
+                  blurRadius: dark ? 16 : 12,
+                  offset: const Offset(0, 3),
+                ),
+              ],
+            ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
@@ -4856,7 +5243,7 @@ class _ChatScreenState extends State<ChatScreen> {
               width: _composerControlSize,
               height: _composerControlSize,
               decoration: BoxDecoration(
-                color: busy ? disabledFill : circleColor,
+                color: busy ? disabledFill : controlFill,
                 shape: BoxShape.circle,
               ),
               child: Icon(
@@ -4920,13 +5307,14 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             tooltip: _listening ? '停止听写' : '语音输入',
             style: IconButton.styleFrom(
-              backgroundColor: _listening ? scheme.primary : circleColor,
+              backgroundColor: _listening ? scheme.primary : controlFill,
               foregroundColor: _listening
                   ? scheme.onPrimary
                   : scheme.onSurfaceVariant,
               disabledBackgroundColor: disabledFill,
-              disabledForegroundColor:
-                  scheme.onSurfaceVariant.withValues(alpha: 0.4),
+              disabledForegroundColor: scheme.onSurfaceVariant.withValues(
+                alpha: 0.4,
+              ),
               // 36dp 视觉尺寸即是布局尺寸，否则 48dp 点击区会把胶囊撑高。
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               shape: const CircleBorder(),
@@ -4950,12 +5338,18 @@ class _ChatScreenState extends State<ChatScreen> {
         ],
       ),
     );
+    if (!frosted) return pill;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(28),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: pill,
+      ),
+    );
   }
 
   /// 「+」菜单：相册常驻，助手快捷动作跟随 AssistMode。
-  List<PopupMenuEntry<_ComposerAction>> _composerMenuItems(
-    ColorScheme scheme,
-  ) {
+  List<PopupMenuEntry<_ComposerAction>> _composerMenuItems(ColorScheme scheme) {
     final busy = _generating || _summarizing;
     return [
       PopupMenuItem(
@@ -5130,9 +5524,10 @@ class _SwipeVariantWrapState extends State<_SwipeVariantWrap>
     final start = _dx;
     if (start == 0) return;
     _stopAnim();
-    final anim = Tween<double>(begin: start, end: 0).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic),
-    );
+    final anim = Tween<double>(
+      begin: start,
+      end: 0,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic));
     _anim = anim;
     anim.addListener(_onTick);
     _ctrl.forward(from: 0).whenComplete(() {
@@ -5167,14 +5562,10 @@ class _SwipeVariantWrapState extends State<_SwipeVariantWrap>
     return GestureDetector(
       onHorizontalDragUpdate: _onUpdate,
       onHorizontalDragEnd: _onEnd,
-      child: Transform.translate(
-        offset: Offset(_dx, 0),
-        child: widget.child,
-      ),
+      child: Transform.translate(offset: Offset(_dx, 0), child: widget.child),
     );
   }
 }
-
 
 /// 新消息的入场动效（v0.47.0）：淡入 + 轻微上浮。
 ///
@@ -5193,12 +5584,14 @@ class _MessageEntrance extends StatelessWidget {
       child: child,
       builder: (context, t, inner) => Opacity(
         opacity: 0.25 + 0.75 * t,
-        child: Transform.translate(offset: Offset(0, (1 - t) * 10), child: inner),
+        child: Transform.translate(
+          offset: Offset(0, (1 - t) * 10),
+          child: inner,
+        ),
       ),
     );
   }
 }
-
 
 /// 聊天文件列表（v0.17.0）：切换 / 新建 / 重命名 / 删除同角色下的多段聊天。
 class _ChatListSheet extends StatefulWidget {
@@ -5303,25 +5696,22 @@ class _ChatListSheetState extends State<_ChatListSheet> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('没能放进回收站，已取消删除：$e')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('没能放进回收站，已取消删除：$e')));
       return;
     }
     if (batch == null) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('没能放进回收站，已取消删除')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('没能放进回收站，已取消删除')));
       return;
     }
     await Storage.deleteConversation(info.id);
     await ChatIndex.remove(widget.ownerId, info.id);
     await _load();
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('已删除「${info.name}」，可在回收站还原')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('已删除「${info.name}」，可在回收站还原')));
   }
 
   Future<void> _showDeletedChats() {
@@ -5329,10 +5719,8 @@ class _ChatListSheetState extends State<_ChatListSheet> {
       context: context,
       title: '已删除的聊天',
       emptyHint: '没有可还原的聊天。',
-      load: () => MessageTrash.loadForOwner(
-        widget.ownerId,
-        kind: TrashKind.chat,
-      ),
+      load: () =>
+          MessageTrash.loadForOwner(widget.ownerId, kind: TrashKind.chat),
       onRestore: (batch) async {
         final still = await MessageTrash.load(batch.convId);
         if (!still.any((b) => b.id == batch.id)) return;
@@ -5353,9 +5741,8 @@ class _ChatListSheetState extends State<_ChatListSheet> {
         await MessageTrash.remove(batch.convId, batch.id);
         await _load();
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('已还原聊天「${batch.chatName}」')),
-        );
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('已还原聊天「${batch.chatName}」')));
       },
       onPurge: (batch) async {
         await MessageTrash.remove(batch.convId, batch.id);
@@ -5465,9 +5852,7 @@ class _ChatListSheetState extends State<_ChatListSheet> {
                         if (v == 'delete') {
                           if (c.id == widget.currentConvId) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('先切换到别的聊天，再删除这一段'),
-                              ),
+                              const SnackBar(content: Text('先切换到别的聊天，再删除这一段')),
                             );
                             return;
                           }

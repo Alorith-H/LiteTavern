@@ -1,9 +1,11 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../services/custom_themes.dart';
+import '../services/file_pick.dart';
 import '../services/storage.dart';
 import '../widgets/common.dart';
 
@@ -43,51 +45,63 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
   }
 
   Future<void> _create() async {
-    final created = await showDialog<CustomTheme>(
+    final created = await showDialog<ThemeEditResult>(
       context: context,
       builder: (_) => _ThemeEditDialog(
-        initial: CustomTheme(
-          id: CustomThemeStore.newThemeId(),
-          name: '',
-        ),
+        initial: CustomTheme(id: CustomThemeStore.newThemeId(), name: ''),
       ),
     );
     if (created == null) return;
-    await CustomThemeStore.save(created);
+    await CustomThemeStore.save(
+      created.theme,
+      backgroundBytes: created.backgroundBytes,
+    );
     await _load();
-    _toast('已添加「${created.name}」，去聊天菜单里套用');
+    _toast('已添加「${created.theme.name}」，去聊天菜单里套用');
   }
 
   Future<void> _edit(CustomTheme theme) async {
     if (theme.isBuiltIn) {
-      await _copyBuiltIn(theme);
+      await _copy(theme);
       return;
     }
-    final edited = await showDialog<CustomTheme>(
+    final edited = await showDialog<ThemeEditResult>(
       context: context,
       builder: (_) => _ThemeEditDialog(initial: theme),
     );
     if (edited == null) return;
-    await CustomThemeStore.save(edited);
+    await CustomThemeStore.save(
+      edited.theme,
+      backgroundBytes: edited.backgroundBytes,
+    );
     await _load();
-    _toast('已保存「${edited.name}」');
+    _toast('已保存「${edited.theme.name}」');
   }
 
-  /// 内置预设只读：复制成新的用户主题（新 id）后才能编辑。
-  Future<void> _copyBuiltIn(CustomTheme theme) async {
+  /// 内置 / 用户主题都可以复制；新 id 是普通用户主题，背景资源一起复制。
+  Future<void> _copy(CustomTheme theme) async {
     final copy = theme.copyWith(
       id: CustomThemeStore.newThemeId(),
       name: '${theme.name}（副本）',
       builtIn: false,
     );
-    final created = await showDialog<CustomTheme>(
+    final created = await showDialog<ThemeEditResult>(
       context: context,
-      builder: (_) => _ThemeEditDialog(initial: copy),
+      builder: (_) =>
+          _ThemeEditDialog(initial: copy, backgroundSourceId: theme.id),
     );
     if (created == null) return;
-    await CustomThemeStore.save(created);
+    await CustomThemeStore.copyTheme(
+      theme,
+      id: created.theme.id,
+      name: created.theme.name,
+    );
+    await CustomThemeStore.save(
+      created.theme,
+      backgroundBytes: created.backgroundBytes,
+    );
     await _load();
-    _toast('已另存为「${created.name}」，可以继续编辑');
+    _toast('已复制为「${created.theme.name}」，可以继续编辑');
   }
 
   Future<void> _delete(CustomTheme theme) async {
@@ -129,7 +143,9 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
         _toast('读不到文件内容，试试重新选一次');
         return;
       }
-      final theme = await CustomThemeStore.importZipBytes(Uint8List.fromList(bytes));
+      final theme = await CustomThemeStore.importZipBytes(
+        Uint8List.fromList(bytes),
+      );
       await _load();
       _toast('已导入「${theme.name}」');
     } catch (e) {
@@ -181,9 +197,10 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
       ),
       subtitle: Text(
         builtIn
-            ? '内置 · 只影响 HTML 气泡 · 不可删除，可复制后编辑'
+            ? '内置 · 主题 CSS 绘制气泡与背景 · 不可删除，可复制后编辑'
             : '${theme.hasCss ? '${theme.customCss.length} 字 CSS' : '无 CSS'}'
-                '${theme.hasJs ? ' · 有 JS' : ' · 无 JS'}',
+                  '${theme.hasJs ? ' · 有 JS' : ' · 无 JS'}'
+                  '${theme.hasBackground ? ' · 有背景' : ''}',
         style: TextStyle(
           fontSize: AppType.caption,
           color: scheme.onSurfaceVariant,
@@ -193,7 +210,7 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
         tooltip: '更多',
         onSelected: (value) {
           if (value == 'edit') _edit(theme);
-          if (value == 'copy') _copyBuiltIn(theme);
+          if (value == 'copy') _copy(theme);
           if (value == 'delete') _delete(theme);
         },
         itemBuilder: (_) => [
@@ -201,6 +218,7 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
             const PopupMenuItem(value: 'copy', child: Text('复制为我的主题'))
           else ...[
             const PopupMenuItem(value: 'edit', child: Text('编辑')),
+            const PopupMenuItem(value: 'copy', child: Text('复制为主题')),
             const PopupMenuItem(value: 'delete', child: Text('删除')),
           ],
         ],
@@ -234,8 +252,8 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
           Text(
-            '主题就是一段 CSS + 可选 JS。先在聊天页右上角菜单「自定义主题」里套到某段聊天，'
-            '并打开「高级前端渲染」，CSS 才会注入气泡和插件页面。',
+            '主题就是一段 CSS + 可选 JS + 可选聊天背景图。先在聊天页右上角菜单「自定义主题」里套到某段聊天，'
+            '并打开「高级前端渲染」，主题才会绘制 HTML / 纯文本气泡并替换聊天背景。',
             style: TextStyle(
               fontSize: AppType.caption,
               height: 1.5,
@@ -278,8 +296,11 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
               padding: const EdgeInsets.symmetric(vertical: 48),
               child: Column(
                 children: [
-                  Icon(Icons.palette_outlined,
-                      size: 42, color: scheme.onSurfaceVariant),
+                  Icon(
+                    Icons.palette_outlined,
+                    size: 42,
+                    color: scheme.onSurfaceVariant,
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     '还没有自定义主题',
@@ -316,22 +337,58 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
   }
 }
 
+/// 编辑对话框的返回值：主题字段 + 新选的背景图片字节。
+class ThemeEditResult {
+  const ThemeEditResult({required this.theme, this.backgroundBytes});
+
+  final CustomTheme theme;
+  final Uint8List? backgroundBytes;
+}
+
 class _ThemeEditDialog extends StatefulWidget {
-  const _ThemeEditDialog({required this.initial});
+  const _ThemeEditDialog({required this.initial, this.backgroundSourceId});
 
   final CustomTheme initial;
+
+  /// 复制主题时，背景缩略图仍从源主题资源目录读取。
+  final String? backgroundSourceId;
 
   @override
   State<_ThemeEditDialog> createState() => _ThemeEditDialogState();
 }
 
 class _ThemeEditDialogState extends State<_ThemeEditDialog> {
-  late final TextEditingController _nameCtrl =
-      TextEditingController(text: widget.initial.name);
-  late final TextEditingController _cssCtrl =
-      TextEditingController(text: widget.initial.customCss);
-  late final TextEditingController _jsCtrl =
-      TextEditingController(text: widget.initial.customJs);
+  late final TextEditingController _nameCtrl = TextEditingController(
+    text: widget.initial.name,
+  );
+  late final TextEditingController _cssCtrl = TextEditingController(
+    text: widget.initial.customCss,
+  );
+  late final TextEditingController _jsCtrl = TextEditingController(
+    text: widget.initial.customJs,
+  );
+
+  late String? _backgroundName = widget.initial.hasBackground
+      ? widget.initial.background
+      : null;
+  Uint8List? _backgroundBytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadExistingBackground();
+  }
+
+  Future<void> _loadExistingBackground() async {
+    if (!widget.initial.hasBackground) return;
+    final sourceId = widget.backgroundSourceId ?? widget.initial.id;
+    final bytes = await CustomThemeStore.readAssetBytes(
+      sourceId,
+      widget.initial.background,
+    );
+    if (!mounted || bytes == null) return;
+    setState(() => _backgroundBytes = bytes);
+  }
 
   @override
   void dispose() {
@@ -341,15 +398,62 @@ class _ThemeEditDialogState extends State<_ThemeEditDialog> {
     super.dispose();
   }
 
+  String _extensionOf(String name) {
+    final dot = name.lastIndexOf('.');
+    if (dot < 0 || dot == name.length - 1) return 'png';
+    final ext = name.substring(dot + 1).toLowerCase();
+    return CustomThemeStore.backgroundExtensions.contains(ext) ? ext : 'png';
+  }
+
+  Future<void> _pickBackground() async {
+    final result = await pickFilesWithExtensions(
+      CustomThemeStore.backgroundExtensions,
+    );
+    if (result == null || result.files.isEmpty) return;
+    final file = result.files.first;
+    Uint8List? bytes = file.bytes;
+    if (bytes == null && file.path != null) {
+      try {
+        bytes = await File(file.path!).readAsBytes();
+      } catch (_) {
+        bytes = null;
+      }
+    }
+    if (bytes == null) return;
+    if (bytes.length > CustomThemeStore.maxSingleFileBytes) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(content: Text('背景图太大，请选择 8MB 以内的图片')));
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _backgroundName = 'background.${_extensionOf(file.name)}';
+      _backgroundBytes = bytes;
+    });
+  }
+
+  void _clearBackground() {
+    setState(() {
+      _backgroundName = null;
+      _backgroundBytes = null;
+    });
+  }
+
   void _save() {
     final name = _nameCtrl.text.trim();
     if (name.isEmpty) return;
     Navigator.pop(
       context,
-      widget.initial.copyWith(
-        name: name,
-        customCss: _cssCtrl.text,
-        customJs: _jsCtrl.text,
+      ThemeEditResult(
+        theme: widget.initial.copyWith(
+          name: name,
+          customCss: _cssCtrl.text,
+          customJs: _jsCtrl.text,
+          background: _backgroundName,
+        ),
+        backgroundBytes: _backgroundBytes,
       ),
     );
   }
@@ -387,10 +491,61 @@ class _ThemeEditDialogState extends State<_ThemeEditDialog> {
                 style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
                 decoration: const InputDecoration(
                   labelText: 'custom.css',
-                  hintText: '.bubble { border-radius: 14px; }',
+                  hintText: '.lt-message { border-radius: 14px; }',
                   alignLabelWithHint: true,
                 ),
               ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  const Text(
+                    '聊天背景',
+                    style: TextStyle(
+                      fontSize: AppType.body,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const Spacer(),
+                  TextButton.icon(
+                    onPressed: _pickBackground,
+                    icon: const Icon(Icons.image_outlined, size: 18),
+                    label: Text(_backgroundName == null ? '选择图片' : '更换'),
+                  ),
+                  if (_backgroundName != null)
+                    TextButton(
+                      onPressed: _clearBackground,
+                      child: const Text('清除'),
+                    ),
+                ],
+              ),
+              if (_backgroundBytes != null)
+                Container(
+                  width: double.infinity,
+                  height: 104,
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: scheme.outlineVariant),
+                  ),
+                  child: Image.memory(
+                    _backgroundBytes!,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, _, _) => Center(
+                      child: Icon(
+                        Icons.broken_image_outlined,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                )
+              else if (_backgroundName != null)
+                Text('已设置：${_backgroundName!}', style: hint)
+              else
+                Text(
+                  '未设置背景图。也可在 CSS 里用 url(background.png) / '
+                  'url(assets/...) 引用主题包内图片。',
+                  style: hint,
+                ),
               const SizedBox(height: 12),
               TextField(
                 controller: _jsCtrl,
@@ -405,7 +560,7 @@ class _ThemeEditDialogState extends State<_ThemeEditDialog> {
               ),
               const SizedBox(height: 10),
               Text(
-                'CSS 只作用于气泡和插件里的 HTML，改不了原生顶栏、输入框和按钮。'
+                'CSS 作用于 HTML 气泡、聊天背景和插件里的 HTML，改不了原生顶栏、输入框和按钮。'
                 'JS 要在设置里打开「高级前端渲染」和「主题脚本」才运行；'
                 '它在独立页面里，读不到应用文件、密钥或其他聊天。',
                 style: hint,
@@ -434,30 +589,34 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
   final presets = themes.where((t) => t.isBuiltIn).toList(growable: false);
   final users = themes.where((t) => !t.isBuiltIn).toList(growable: false);
   if (!context.mounted) return false;
-  const clearValue = '__lt_clear_theme__';
+  const clearValue = CustomThemeStore.noThemeId;
   final selected = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
       Widget tile(CustomTheme theme) => ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(theme.name),
-            subtitle: Text(
-              theme.isBuiltIn
-                  ? '预设 · 只影响 HTML 气泡 · 内置只读'
-                  : '${theme.hasCss ? '有 CSS' : '无 CSS'}'
-                      '${theme.hasJs ? ' · 有 JS' : ''}',
-              style: TextStyle(
-                fontSize: AppType.caption,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            trailing: current == theme.id
-                ? Icon(Icons.check, color: scheme.primary, size: 20)
-                : null,
-            onTap: () => Navigator.pop(ctx, theme.id),
-          );
+        contentPadding: EdgeInsets.zero,
+        title: Text(theme.name),
+        subtitle: Text(
+          theme.isBuiltIn
+              ? '预设 · 用主题 CSS 绘制气泡与聊天背景 · 内置只读'
+              : '${theme.hasCss ? '有 CSS' : '无 CSS'}'
+                    '${theme.hasJs ? ' · 有 JS' : ''}'
+                    '${theme.hasBackground ? ' · 有背景' : ''}',
+          style: TextStyle(
+            fontSize: AppType.caption,
+            color: scheme.onSurfaceVariant,
+          ),
+        ),
+        trailing:
+            current == theme.id ||
+                (current == null &&
+                    theme.id == CustomThemeStore.defaultChatThemeId)
+            ? Icon(Icons.check, color: scheme.primary, size: 20)
+            : null,
+        onTap: () => Navigator.pop(ctx, theme.id),
+      );
       return SafeArea(
         child: ListView(
           shrinkWrap: true,
@@ -472,7 +631,7 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
             ),
             const SizedBox(height: 4),
             Text(
-              '只影响气泡和插件里的 HTML；默认外观不受影响。需要打开「高级前端渲染」。',
+              '主题 CSS 会绘制 HTML / 纯文本气泡，并可替换聊天背景。未选择时默认用「图书馆」。打开「高级前端渲染」后，顶栏和输入栏也会半透明。',
               style: TextStyle(
                 fontSize: AppType.caption,
                 color: scheme.onSurfaceVariant,
@@ -482,8 +641,8 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('不使用自定义主题'),
-              subtitle: const Text('回到默认紫色外观'),
-              trailing: current == null
+              subtitle: const Text('不用主题背景和主题气泡，回到原来的外观'),
+              trailing: current == CustomThemeStore.noThemeId
                   ? Icon(Icons.check, color: scheme.primary, size: 20)
                   : null,
               onTap: () => Navigator.pop(ctx, clearValue),

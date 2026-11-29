@@ -90,8 +90,7 @@ class Storage {
   }
 
   static Future<CharacterCard?> loadCharacter(String id) async {
-    final file =
-        File('${_charDir(id).path}${Platform.pathSeparator}card.json');
+    final file = File('${_charDir(id).path}${Platform.pathSeparator}card.json');
     if (!await file.exists()) return null;
     try {
       final json =
@@ -174,9 +173,9 @@ class Storage {
           final raw = decoded['messages'];
           messages = raw is List
               ? raw
-                  .whereType<Map<String, dynamic>>()
-                  .map(ChatMessage.fromJson)
-                  .toList()
+                    .whereType<Map<String, dynamic>>()
+                    .map(ChatMessage.fromJson)
+                    .toList()
               : <ChatMessage>[];
           final summaryRaw = decoded['summary'];
           summary = summaryRaw is Map<String, dynamic>
@@ -269,8 +268,11 @@ class Storage {
       op['g'] = mem.gen;
       buffer.writeln(jsonEncode(op));
     }
-    await journal.writeAsString(buffer.toString(),
-        mode: FileMode.append, flush: true);
+    await journal.writeAsString(
+      buffer.toString(),
+      mode: FileMode.append,
+      flush: true,
+    );
     mem.messages = List<ChatMessage>.of(messages);
     mem.summary = hasSummary ? summary : null;
     mem.hitStats = hasStats ? hitStats : null;
@@ -306,22 +308,17 @@ class Storage {
     }
     final nextSummary = summary != null && !summary.isEmpty ? summary : null;
     final oldSummary = mem.summary;
-    final summaryChanged = nextSummary?.text != oldSummary?.text ||
+    final summaryChanged =
+        nextSummary?.text != oldSummary?.text ||
         nextSummary?.updatedAt != oldSummary?.updatedAt;
     if (summaryChanged) {
-      ops.add(<String, Object?>{
-        'o': 's',
-        'v': nextSummary?.toJson(),
-      });
+      ops.add(<String, Object?>{'o': 's', 'v': nextSummary?.toJson()});
     }
     final nextStats = hitStats != null && !hitStats.isEmpty ? hitStats : null;
     final oldStatsJson = mem.hitStats?.toJson().toString();
     final statsChanged = nextStats?.toJson().toString() != oldStatsJson;
     if (statsChanged) {
-      ops.add(<String, Object?>{
-        'o': 'h',
-        'v': nextStats?.toJson(),
-      });
+      ops.add(<String, Object?>{'o': 'h', 'v': nextStats?.toJson()});
     }
     return ops;
   }
@@ -352,10 +349,7 @@ class Storage {
   }
 
   /// 合并：写新快照（带 gen+1），成功后删日志。旧代号的残留日志会被忽略。
-  static Future<void> _compactConversation(
-    String convId,
-    _ConvMem mem,
-  ) async {
+  static Future<void> _compactConversation(String convId, _ConvMem mem) async {
     final file = _convFile(convId);
     final hasSummary = mem.summary != null;
     final hasStats = mem.hitStats != null;
@@ -400,12 +394,16 @@ class Storage {
             case 'u':
               final i = op['i'];
               final m = op['m'];
-              if (i is int && i >= 0 && i < out.length && m is Map<String, dynamic>) {
+              if (i is int &&
+                  i >= 0 &&
+                  i < out.length &&
+                  m is Map<String, dynamic>) {
                 out[i] = ChatMessage.fromJson(m);
               }
             case 't':
               final n = op['n'];
-              if (n is int && n >= 0 && n < out.length) out.removeRange(n, out.length);
+              if (n is int && n >= 0 && n < out.length)
+                out.removeRange(n, out.length);
             case 's':
               final v = op['v'];
               onMeta(
@@ -480,7 +478,8 @@ class Storage {
     final file = _groupFile(id);
     if (!await file.exists()) return null;
     try {
-      final json = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      final json =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
       final g = ChatGroup.fromJson(json);
       return g.id.isEmpty ? null : g;
     } catch (_) {
@@ -517,8 +516,7 @@ class Storage {
   /// 保存世界书，返回其 id。
   static Future<String> saveWorldBook(WorldInfo book) async {
     final id = newId();
-    final file = File(
-        '${_wbRoot.path}${Platform.pathSeparator}$id.json');
+    final file = File('${_wbRoot.path}${Platform.pathSeparator}$id.json');
     await file.writeAsString(jsonEncode(book.toSTJson()), flush: true);
     return id;
   }
@@ -569,7 +567,7 @@ class Storage {
       File('${_wbRoot.path}${Platform.pathSeparator}mounts.json');
 
   static Future<Map<String, List<({String id, bool enabled})>>>
-      _readAllMounts() async {
+  _readAllMounts() async {
     if (!await _mountsFile.exists()) return {};
     try {
       final decoded = jsonDecode(await _mountsFile.readAsString());
@@ -592,7 +590,8 @@ class Storage {
   }
 
   static Future<void> _writeAllMounts(
-      Map<String, List<({String id, bool enabled})>> all) async {
+    Map<String, List<({String id, bool enabled})>> all,
+  ) async {
     final data = <String, dynamic>{
       for (final e in all.entries)
         e.key: [
@@ -609,13 +608,16 @@ class Storage {
 
   /// 该角色的挂载配置；null 表示从未配置过（调用方回退到全局默认挂载）。
   static Future<List<({String id, bool enabled})>?> worldBookMountsFor(
-      String charId) async {
+    String charId,
+  ) async {
     final all = await _readAllMounts();
     return all[charId];
   }
 
   static Future<void> saveWorldBookMounts(
-      String charId, List<({String id, bool enabled})> mounts) async {
+    String charId,
+    List<({String id, bool enabled})> mounts,
+  ) async {
     final all = await _readAllMounts();
     all[charId] = mounts;
     await _writeAllMounts(all);
@@ -705,7 +707,7 @@ class Storage {
   /// 顺序：全局 → 人设 → 角色 → 这段聊天；同一本书只要任一范围开启就算开启
   /// （关闭某个范围不会关掉其它范围已开启的同一本）。
   static Future<List<({String id, WorldBookScope scope})>>
-      effectiveWorldBookMounts({
+  effectiveWorldBookMounts({
     String? charId,
     String? convId,
     String? personaId,
@@ -740,9 +742,7 @@ class Storage {
     await addScope(WorldBookScope.character, charId);
     await addScope(WorldBookScope.chat, convId);
 
-    return [
-      for (final e in merged.entries) (id: e.key, scope: e.value),
-    ];
+    return [for (final e in merged.entries) (id: e.key, scope: e.value)];
   }
 }
 
@@ -788,24 +788,24 @@ class ApiConfig {
   });
 
   factory ApiConfig.fromJson(Map<String, dynamic> json) => ApiConfig(
-        id: json['id'] is String ? json['id'] as String : '',
-        name: json['name'] is String ? json['name'] as String : '',
-        baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
-        key: json['key'] is String ? json['key'] as String : '',
-        model: json['model'] is String ? json['model'] as String : '',
-        contextWindow: json['contextWindow'] is int
-            ? (json['contextWindow'] as int).clamp(0, 1 << 30)
-            : 0,
-      );
+    id: json['id'] is String ? json['id'] as String : '',
+    name: json['name'] is String ? json['name'] as String : '',
+    baseUrl: json['baseUrl'] is String ? json['baseUrl'] as String : '',
+    key: json['key'] is String ? json['key'] as String : '',
+    model: json['model'] is String ? json['model'] as String : '',
+    contextWindow: json['contextWindow'] is int
+        ? (json['contextWindow'] as int).clamp(0, 1 << 30)
+        : 0,
+  );
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'baseUrl': baseUrl,
-        'key': key,
-        'model': model,
-        'contextWindow': contextWindow,
-      };
+    'id': id,
+    'name': name,
+    'baseUrl': baseUrl,
+    'key': key,
+    'model': model,
+    'contextWindow': contextWindow,
+  };
 
   ApiConfig copyWith({
     String? name,
@@ -813,15 +813,14 @@ class ApiConfig {
     String? key,
     String? model,
     int? contextWindow,
-  }) =>
-      ApiConfig(
-        id: id,
-        name: name ?? this.name,
-        baseUrl: baseUrl ?? this.baseUrl,
-        key: key ?? this.key,
-        model: model ?? this.model,
-        contextWindow: contextWindow ?? this.contextWindow,
-      );
+  }) => ApiConfig(
+    id: id,
+    name: name ?? this.name,
+    baseUrl: baseUrl ?? this.baseUrl,
+    key: key ?? this.key,
+    model: model ?? this.model,
+    contextWindow: contextWindow ?? this.contextWindow,
+  );
 }
 
 /// 一套生成参数预设（v0.7.0，v0.9.0 扩展高级采样字段）。
@@ -877,54 +876,54 @@ class GenPreset {
 
   /// 读取时补齐：v0.8 及更早的预设 JSON 没有高级字段 → 全部落默认值。
   factory GenPreset.fromJson(Map<String, dynamic> json) => GenPreset(
-        id: json['id'] is String ? json['id'] as String : '',
-        name: json['name'] is String ? json['name'] as String : '',
-        temperature: (json['temperature'] as num?)?.toDouble() ?? 0.8,
-        topP: (json['topP'] as num?)?.toDouble() ?? 1.0,
-        maxTokens: (json['maxTokens'] as num?)?.toInt() ?? 0,
-        frequencyPenalty:
-            (json['frequencyPenalty'] as num?)?.toDouble() ??
-                SamplingParams.defaultFrequencyPenalty,
-        presencePenalty:
-            (json['presencePenalty'] as num?)?.toDouble() ??
-                SamplingParams.defaultPresencePenalty,
-        repetitionPenalty:
-            (json['repetitionPenalty'] as num?)?.toDouble() ??
-                SamplingParams.defaultRepetitionPenalty,
-        topK: (json['topK'] as num?)?.toInt() ?? SamplingParams.defaultTopK,
-        minP: (json['minP'] as num?)?.toDouble() ?? SamplingParams.defaultMinP,
-        seed: (json['seed'] as num?)?.toInt(),
-        stop: SamplingParams.normalizeStop(
-          (json['stop'] as List?)?.whereType<String>() ?? const [],
-        ),
-      );
+    id: json['id'] is String ? json['id'] as String : '',
+    name: json['name'] is String ? json['name'] as String : '',
+    temperature: (json['temperature'] as num?)?.toDouble() ?? 0.8,
+    topP: (json['topP'] as num?)?.toDouble() ?? 1.0,
+    maxTokens: (json['maxTokens'] as num?)?.toInt() ?? 0,
+    frequencyPenalty:
+        (json['frequencyPenalty'] as num?)?.toDouble() ??
+        SamplingParams.defaultFrequencyPenalty,
+    presencePenalty:
+        (json['presencePenalty'] as num?)?.toDouble() ??
+        SamplingParams.defaultPresencePenalty,
+    repetitionPenalty:
+        (json['repetitionPenalty'] as num?)?.toDouble() ??
+        SamplingParams.defaultRepetitionPenalty,
+    topK: (json['topK'] as num?)?.toInt() ?? SamplingParams.defaultTopK,
+    minP: (json['minP'] as num?)?.toDouble() ?? SamplingParams.defaultMinP,
+    seed: (json['seed'] as num?)?.toInt(),
+    stop: SamplingParams.normalizeStop(
+      (json['stop'] as List?)?.whereType<String>() ?? const [],
+    ),
+  );
 
   /// 保存时带上补齐的新字段（seed 为 null 时写 null，读回仍是 null）。
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'name': name,
-        'temperature': temperature,
-        'topP': topP,
-        'maxTokens': maxTokens,
-        'frequencyPenalty': frequencyPenalty,
-        'presencePenalty': presencePenalty,
-        'repetitionPenalty': repetitionPenalty,
-        'topK': topK,
-        'minP': minP,
-        'seed': seed,
-        'stop': stop,
-      };
+    'id': id,
+    'name': name,
+    'temperature': temperature,
+    'topP': topP,
+    'maxTokens': maxTokens,
+    'frequencyPenalty': frequencyPenalty,
+    'presencePenalty': presencePenalty,
+    'repetitionPenalty': repetitionPenalty,
+    'topK': topK,
+    'minP': minP,
+    'seed': seed,
+    'stop': stop,
+  };
 
   /// 高级采样参数视图（请求组装与"是否带了非默认项"判断共用）。
   SamplingParams get sampling => SamplingParams(
-        frequencyPenalty: frequencyPenalty,
-        presencePenalty: presencePenalty,
-        repetitionPenalty: repetitionPenalty,
-        topK: topK,
-        minP: minP,
-        seed: seed,
-        stop: stop,
-      );
+    frequencyPenalty: frequencyPenalty,
+    presencePenalty: presencePenalty,
+    repetitionPenalty: repetitionPenalty,
+    topK: topK,
+    minP: minP,
+    seed: seed,
+    stop: stop,
+  );
 
   /// seed 用哨兵区分"不改"与"清空为随机"（传 null = 清空）。
   static const Object _keepSeed = Object();
@@ -941,21 +940,20 @@ class GenPreset {
     double? minP,
     Object? seed = _keepSeed,
     List<String>? stop,
-  }) =>
-      GenPreset(
-        id: id,
-        name: name ?? this.name,
-        temperature: temperature ?? this.temperature,
-        topP: topP ?? this.topP,
-        maxTokens: maxTokens ?? this.maxTokens,
-        frequencyPenalty: frequencyPenalty ?? this.frequencyPenalty,
-        presencePenalty: presencePenalty ?? this.presencePenalty,
-        repetitionPenalty: repetitionPenalty ?? this.repetitionPenalty,
-        topK: topK ?? this.topK,
-        minP: minP ?? this.minP,
-        seed: identical(seed, _keepSeed) ? this.seed : seed as int?,
-        stop: stop ?? this.stop,
-      );
+  }) => GenPreset(
+    id: id,
+    name: name ?? this.name,
+    temperature: temperature ?? this.temperature,
+    topP: topP ?? this.topP,
+    maxTokens: maxTokens ?? this.maxTokens,
+    frequencyPenalty: frequencyPenalty ?? this.frequencyPenalty,
+    presencePenalty: presencePenalty ?? this.presencePenalty,
+    repetitionPenalty: repetitionPenalty ?? this.repetitionPenalty,
+    topK: topK ?? this.topK,
+    minP: minP ?? this.minP,
+    seed: identical(seed, _keepSeed) ? this.seed : seed as int?,
+    stop: stop ?? this.stop,
+  );
 }
 
 /// 输入辅助方式（v0.18.0）：输入栏左侧只放一种辅助按钮，二选一或都关。
@@ -972,18 +970,16 @@ enum AssistMode {
       enabled ? AssistMode.suggestions : AssistMode.off;
 
   String get label => switch (this) {
-        AssistMode.suggestions => '生成建议回复',
-        AssistMode.impersonate => '替我说一句',
-        AssistMode.off => '都关闭',
-      };
+    AssistMode.suggestions => '生成建议回复',
+    AssistMode.impersonate => '替我说一句',
+    AssistMode.off => '都关闭',
+  };
 
   String get summary => switch (this) {
-        AssistMode.suggestions =>
-          'AI 每次回复后自动给 3 条你可发送的话，点一条即发出（会多消耗 token）',
-        AssistMode.impersonate =>
-          '想不出说什么时，点输入栏左侧按钮让模型以「你」的口吻写一句，只填进输入框',
-        AssistMode.off => '输入栏左侧不显示辅助按钮，最省 token',
-      };
+    AssistMode.suggestions => 'AI 每次回复后自动给 3 条你可发送的话，点一条即发出（会多消耗 token）',
+    AssistMode.impersonate => '想不出说什么时，点输入栏左侧按钮让模型以「你」的口吻写一句，只填进输入框',
+    AssistMode.off => '输入栏左侧不显示辅助按钮，最省 token',
+  };
 }
 
 /// 应用设置（shared_preferences）。
@@ -992,17 +988,18 @@ enum UpdateSourceMode { auto, githubOnly, custom }
 
 extension UpdateSourceModeLabel on UpdateSourceMode {
   String get label => switch (this) {
-        UpdateSourceMode.auto => '自动（推荐）',
-        UpdateSourceMode.githubOnly => '只走 GitHub',
-        UpdateSourceMode.custom => '自定义加速前缀',
-      };
+    UpdateSourceMode.auto => '自动（推荐）',
+    UpdateSourceMode.githubOnly => '只走 GitHub',
+    UpdateSourceMode.custom => '自定义加速前缀',
+  };
 
   String get description => switch (this) {
-        UpdateSourceMode.auto => '先测一下各个源的速度，挑最快的下；一个不行自动换下一个',
-        UpdateSourceMode.githubOnly => '只从 GitHub 官方地址下，不走第三方加速',
-        UpdateSourceMode.custom => '用你填的加速前缀拼出地址，失败再退回 GitHub 和内置镜像',
-      };
+    UpdateSourceMode.auto => '先测一下各个源的速度，挑最快的下；一个不行自动换下一个',
+    UpdateSourceMode.githubOnly => '只从 GitHub 官方地址下，不走第三方加速',
+    UpdateSourceMode.custom => '用你填的加速前缀拼出地址，失败再退回 GitHub 和内置镜像',
+  };
 }
+
 class AppSettings {
   static late SharedPreferences _sp;
   static bool _ready = false;
@@ -1096,9 +1093,7 @@ class AppSettings {
     } catch (_) {
       // 数据损坏时回落到默认单套
     }
-    return const [
-      ApiConfig(id: 'default', name: '默认'),
-    ];
+    return const [ApiConfig(id: 'default', name: '默认')];
   }
 
   static set apiConfigs(List<ApiConfig> v) =>
@@ -1340,7 +1335,6 @@ class AppSettings {
   static set nsfwUnlocked(bool v) => _sp.setBool(_kNsfwUnlocked, v);
   static const _kNsfwUnlocked = 'nsfw_unlocked';
 
-
   // ------------------------------------------------------ 自动更新 --
 
   /// 启动时自动检查更新（v0.23.0）：默认**开**，一天最多查一次。
@@ -1366,7 +1360,10 @@ class AppSettings {
   /// 更新下载源策略（0 自动 / 1 只走 GitHub / 2 自定义前缀）。
   static UpdateSourceMode get updateSourceMode {
     final raw = _sp.getInt(_kUpdateSourceMode) ?? 0;
-    return UpdateSourceMode.values[raw.clamp(0, UpdateSourceMode.values.length - 1)];
+    return UpdateSourceMode.values[raw.clamp(
+      0,
+      UpdateSourceMode.values.length - 1,
+    )];
   }
 
   static set updateSourceMode(UpdateSourceMode v) =>
@@ -1379,6 +1376,7 @@ class AppSettings {
   static set updateCustomMirror(String v) =>
       _sp.setString(_kUpdateCustomMirror, v.trim());
   static const _kUpdateCustomMirror = 'update_custom_mirror';
+
   /// 用户点了「忽略此版本」的版本号：自动检查不再提醒这一个版本。
   /// 更新的版本仍会提醒；手动检查不受影响。空 = 没有忽略。
   static String get skippedUpdateVersion =>
@@ -1390,12 +1388,12 @@ class AppSettings {
 
   /// 必应（Azure 翻译）Key / 区域：填了就优先用它翻译，留空则用免费源。
   static String get azureTranslatorKey => _sp.getString(_kAzureKey) ?? '';
-  static set azureTranslatorKey(String v) =>
-      v.trim().isEmpty ? _sp.remove(_kAzureKey) : _sp.setString(_kAzureKey, v.trim());
+  static set azureTranslatorKey(String v) => v.trim().isEmpty
+      ? _sp.remove(_kAzureKey)
+      : _sp.setString(_kAzureKey, v.trim());
   static const _kAzureKey = 'azure_translator_key';
 
-  static String get azureTranslatorRegion =>
-      _sp.getString(_kAzureRegion) ?? '';
+  static String get azureTranslatorRegion => _sp.getString(_kAzureRegion) ?? '';
   static set azureTranslatorRegion(String v) => v.trim().isEmpty
       ? _sp.remove(_kAzureRegion)
       : _sp.setString(_kAzureRegion, v.trim());
@@ -1480,29 +1478,25 @@ class AppSettings {
   static const _kChatPresetOverrides = 'chat_preset_overrides';
 
   /// 费用估算单价（v0.35.0）：每 100 万 token 的价格；0 = 没填。
-  static double get priceInputPerMillion =>
-      _sp.getDouble(_kPriceInput) ?? 0;
+  static double get priceInputPerMillion => _sp.getDouble(_kPriceInput) ?? 0;
 
   static set priceInputPerMillion(double v) => _sp.setDouble(_kPriceInput, v);
 
   static const _kPriceInput = 'price_input_per_million';
 
-  static double get priceOutputPerMillion =>
-      _sp.getDouble(_kPriceOutput) ?? 0;
+  static double get priceOutputPerMillion => _sp.getDouble(_kPriceOutput) ?? 0;
 
-  static set priceOutputPerMillion(double v) =>
-      _sp.setDouble(_kPriceOutput, v);
+  static set priceOutputPerMillion(double v) => _sp.setDouble(_kPriceOutput, v);
 
   static const _kPriceOutput = 'price_output_per_million';
 
   /// 缓存命中的输入单价；0 = 跟输入价一样。
-  static double get priceCachedPerMillion =>
-      _sp.getDouble(_kPriceCached) ?? 0;
+  static double get priceCachedPerMillion => _sp.getDouble(_kPriceCached) ?? 0;
 
-  static set priceCachedPerMillion(double v) =>
-      _sp.setDouble(_kPriceCached, v);
+  static set priceCachedPerMillion(double v) => _sp.setDouble(_kPriceCached, v);
 
   static const _kPriceCached = 'price_cached_per_million';
+
   /// 上次看过「更新说明」的版本（v0.43.0）。用于更新后只提示一次。
   static const _kLastSeenVersion = 'last_seen_version';
 
@@ -1629,7 +1623,8 @@ class AppSettings {
   /// 主动删到空后存空列表（聊天页据此隐藏快捷回复排）。
   static List<String> get quickReplies =>
       _sp.getStringList(_kQuickReplies) ?? const ['继续', '换个说法'];
-  static set quickReplies(List<String> v) => _sp.setStringList(_kQuickReplies, v);
+  static set quickReplies(List<String> v) =>
+      _sp.setStringList(_kQuickReplies, v);
   static const _kQuickReplies = 'quick_replies';
 
   /// 聊天页是否显示快捷回复排，默认关闭（无记录 = 关）。
@@ -1665,8 +1660,8 @@ class AppSettings {
   }
 
   static set contextWindow(int v) => _updateActiveApi(
-        (c) => c.copyWith(contextWindow: v.clamp(0, 1 << 30).toInt()),
-      );
+    (c) => c.copyWith(contextWindow: v.clamp(0, 1 << 30).toInt()),
+  );
 
   /// 该模型「自动」算出的上下文长度（配置页展示用）。
   static int autoContextWindowFor(String model) => contextWindowForModel(model);
@@ -1702,10 +1697,10 @@ class AppSettings {
 
   // -------------------------------------------------- 高级前端渲染（v0.50） --
 
-  /// 高级前端渲染总开关：默认**关**。没存过 / null 一律当关，不做迁移。
+  /// 高级前端渲染总开关：默认**开**。已显式存过 false 的仍是关，不做迁移。
   /// 关着时聊天页完全走原来的富文本 / 纯文本气泡，不创建 WebView。
   static bool get advancedRenderingEnabled =>
-      _sp.getBool(_kAdvancedRendering) ?? false;
+      _sp.getBool(_kAdvancedRendering) ?? true;
   static set advancedRenderingEnabled(bool v) =>
       _sp.setBool(_kAdvancedRendering, v);
   static const _kAdvancedRendering = 'advanced_rendering_enabled';
@@ -1802,5 +1797,3 @@ class _ConvMem {
     this.journalLines = 0,
   });
 }
-
-

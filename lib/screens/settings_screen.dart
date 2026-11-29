@@ -39,34 +39,27 @@ import 'world_book_entries_screen.dart';
 ///
 /// v0.40.1：把「模型服务」和「生成参数」并成一组；显示相关（对话排版 /
 /// 字号 / 时间戳 / 快捷回复 / 显示正则）统一收进「外观与显示」。
-enum SettingsSection {
-  model,
-  chat,
-  appearance,
-  market,
-  worldBooks,
-  help,
-}
+enum SettingsSection { model, chat, appearance, market, worldBooks, help }
 
 extension SettingsSectionTitle on SettingsSection {
   String get title => switch (this) {
-        SettingsSection.model => '模型与生成',
-        SettingsSection.chat => '聊天与上下文',
-        SettingsSection.appearance => '外观与显示',
-        SettingsSection.market => '角色卡市场与翻译',
-        SettingsSection.worldBooks => '世界书',
-        SettingsSection.help => '帮助与关于',
-      };
+    SettingsSection.model => '模型与生成',
+    SettingsSection.chat => '聊天与上下文',
+    SettingsSection.appearance => '外观与显示',
+    SettingsSection.market => '角色卡市场与翻译',
+    SettingsSection.worldBooks => '世界书',
+    SettingsSection.help => '帮助与关于',
+  };
 
   /// 首页入口图标（v0.40.1 由各分组自己提供，避免首页 switch 里重复）。
   IconData get icon => switch (this) {
-        SettingsSection.model => Icons.memory_outlined,
-        SettingsSection.chat => Icons.forum_outlined,
-        SettingsSection.appearance => Icons.palette_outlined,
-        SettingsSection.market => Icons.storefront_outlined,
-        SettingsSection.worldBooks => Icons.menu_book_outlined,
-        SettingsSection.help => Icons.help_outline,
-      };
+    SettingsSection.model => Icons.memory_outlined,
+    SettingsSection.chat => Icons.forum_outlined,
+    SettingsSection.appearance => Icons.palette_outlined,
+    SettingsSection.market => Icons.storefront_outlined,
+    SettingsSection.worldBooks => Icons.menu_book_outlined,
+    SettingsSection.help => Icons.help_outline,
+  };
 }
 
 /// 设置页。
@@ -134,8 +127,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.initState();
     _nameCtrl = TextEditingController(text: AppSettings.userName);
     _azureKeyCtrl = TextEditingController(text: AppSettings.azureTranslatorKey);
-    _azureRegionCtrl =
-        TextEditingController(text: AppSettings.azureTranslatorRegion);
+    _azureRegionCtrl = TextEditingController(
+      text: AppSettings.azureTranslatorRegion,
+    );
     _libreUrlCtrl = TextEditingController(text: AppSettings.libreTranslateUrl);
     _libreKeyCtrl = TextEditingController(text: AppSettings.libreTranslateKey);
     _maxTokensCtrl = TextEditingController(text: '${AppSettings.maxTokens}');
@@ -181,24 +175,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openApiConfigs() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const ApiConfigsScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const ApiConfigsScreen()));
     if (mounted) setState(() {});
   }
 
   Future<void> _openPresets() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const GenPresetsScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const GenPresetsScreen()));
     _syncFromSettings();
   }
 
   /// 高级设置子页（v0.9.0）：返回后同步预设相关显示（激活预设可能已切换）。
   Future<void> _openAdvanced() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const AdvancedSettingsScreen()),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const AdvancedSettingsScreen()));
     _syncFromSettings();
   }
 
@@ -229,9 +221,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openPersonas() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const PersonasScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const PersonasScreen()));
     if (!mounted) return;
     // 选中人设会同步 userName，回来刷新称呼输入框与摘要
     setState(() => _nameCtrl.text = AppSettings.userName);
@@ -313,16 +304,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _showPriceDialog() async {
-    final result = await showDialog<({double input, double output, double cached})>(
-      context: context,
-      builder: (ctx) => const _PriceDialog(),
-    );
+    final result =
+        await showDialog<({double input, double output, double cached})>(
+          context: context,
+          builder: (ctx) => const _PriceDialog(),
+        );
     if (result == null) return;
     AppSettings.priceInputPerMillion = result.input;
     AppSettings.priceOutputPerMillion = result.output;
     AppSettings.priceCachedPerMillion = result.cached;
     if (mounted) setState(() {});
   }
+
   Future<void> _importWorldBook() async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -332,7 +325,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       if (result == null || result.files.isEmpty) return;
       final file = result.files.single;
-      final bytes = file.bytes ??
+      final bytes =
+          file.bytes ??
           (file.path != null ? await File(file.path!).readAsBytes() : null);
       if (bytes == null) throw const FormatException('读取失败');
       final decoded = jsonDecode(utf8.decode(bytes, allowMalformed: true));
@@ -349,7 +343,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       AppSettings.mountedWorldBookIds = mountedIds;
       await _loadWorldBooks();
       if (!mounted) return;
-      _toast('已导入世界书「${book.name.isEmpty ? file.name : book.name}」（${book.entries.length} 条）');
+      _toast(
+        '已导入世界书「${book.name.isEmpty ? file.name : book.name}」（${book.entries.length} 条）',
+      );
     } catch (_) {
       if (!mounted) return;
       _toast('这不是有效的世界书文件');
@@ -369,9 +365,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// 四范围绑定页（v0.27.0）。
   Future<void> _openWorldBookBindings() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const WorldBookBindingsScreen()),
-    );
+    await Navigator.of(
+      context,
+    ).push(MaterialPageRoute(builder: (_) => const WorldBookBindingsScreen()));
     if (!mounted) return;
     setState(() {});
   }
@@ -532,16 +528,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Icon _chevron(ColorScheme scheme) => Icon(
-        Icons.chevron_right_outlined,
-        size: 22,
-        color: scheme.onSurfaceVariant,
-      );
+    Icons.chevron_right_outlined,
+    size: 22,
+    color: scheme.onSurfaceVariant,
+  );
 
   Future<void> _openSection(SettingsSection section) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen(section: section),
-      ),
+      MaterialPageRoute<void>(builder: (_) => SettingsScreen(section: section)),
     );
     // 子页里可能改了称呼 / 预设 / 世界书，回来刷新摘要
     if (mounted) setState(() {});
@@ -571,8 +565,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final filter = AppSettings.nsfwUnlocked
         ? (AppSettings.showNsfw ? '全部内容' : '仅全年龄')
         : '仅全年龄';
-    final azure =
-        AppSettings.azureTranslatorKey.trim().isEmpty ? '免费源顺序' : '必应（Azure）';
+    final azure = AppSettings.azureTranslatorKey.trim().isEmpty
+        ? '免费源顺序'
+        : '必应（Azure）';
     return '$filter · 翻译 $azure';
   }
 
@@ -623,7 +618,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: AppSettings.activeApiConfig.model.trim().isEmpty
             ? '未填写模型名 · 点此管理配置'
             : '${AppSettings.activeApiConfig.model.trim()} · '
-                '上下文 ${formatContextWindow(AppSettings.contextWindow)}',
+                  '上下文 ${formatContextWindow(AppSettings.contextWindow)}',
         trailing: Icon(
           Icons.swap_horiz_outlined,
           size: 22,
@@ -710,9 +705,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openStPreset() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => const StPresetScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const StPresetScreen()));
     // 预设页里可能「套用采样参数」，回来后要把滑条与文本同步成新值
     _syncFromSettings();
   }
@@ -743,7 +737,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ImageInputMode.off => '从不发送图片',
                 },
                 style: TextStyle(
-                  fontWeight: mode == current ? FontWeight.w700 : FontWeight.w400,
+                  fontWeight: mode == current
+                      ? FontWeight.w700
+                      : FontWeight.w400,
                 ),
               ),
             ),
@@ -757,7 +753,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   String _searchSummary() {
     if (!AppSettings.webSearchEnabled) return '关闭。模型不会自己上网';
-    final provider = switch (searchProviderFromName(AppSettings.webSearchProviderName)) {
+    final provider = switch (searchProviderFromName(
+      AppSettings.webSearchProviderName,
+    )) {
       SearchProvider.bocha => '博查',
       SearchProvider.tavily => 'Tavily',
       SearchProvider.custom => '自定义接口',
@@ -770,7 +768,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     var enabled = AppSettings.webSearchEnabled;
     var provider = searchProviderFromName(AppSettings.webSearchProviderName);
     final keyCtrl = TextEditingController(text: AppSettings.webSearchApiKey);
-    final endpointCtrl = TextEditingController(text: AppSettings.webSearchEndpoint);
+    final endpointCtrl = TextEditingController(
+      text: AppSettings.webSearchEndpoint,
+    );
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -795,9 +795,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   isExpanded: true,
                   value: provider,
                   items: const [
-                    DropdownMenuItem(value: SearchProvider.bocha, child: Text('博查')),
-                    DropdownMenuItem(value: SearchProvider.tavily, child: Text('Tavily')),
-                    DropdownMenuItem(value: SearchProvider.custom, child: Text('自定义接口')),
+                    DropdownMenuItem(
+                      value: SearchProvider.bocha,
+                      child: Text('博查'),
+                    ),
+                    DropdownMenuItem(
+                      value: SearchProvider.tavily,
+                      child: Text('Tavily'),
+                    ),
+                    DropdownMenuItem(
+                      value: SearchProvider.custom,
+                      child: Text('自定义接口'),
+                    ),
                   ],
                   onChanged: (v) {
                     if (v != null) setLocal(() => provider = v);
@@ -883,9 +892,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             '当前 ${formatContextWindow(AppSettings.contextWindow)}（按模型自动）· '
             '在 设置 → 模型服务 → 编辑配置 里改',
         onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => const ApiConfigsScreen(),
-          ),
+          MaterialPageRoute<void>(builder: (_) => const ApiConfigsScreen()),
         ),
       ),
       const SizedBox(height: 8),
@@ -940,9 +947,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         showSelectedIcon: false,
         style: ButtonStyle(
           visualDensity: VisualDensity.compact,
-          textStyle: WidgetStateProperty.all(
-            const TextStyle(fontSize: 12.5),
-          ),
+          textStyle: WidgetStateProperty.all(const TextStyle(fontSize: 12.5)),
         ),
         onSelectionChanged: (selection) {
           final v = selection.first;
@@ -962,7 +967,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 1),
       _switchRow(
         title: '长对话自动摘要',
-        subtitle: '聊得太长时，自动把前面的内容压成一小段摘要'
+        subtitle:
+            '聊得太长时，自动把前面的内容压成一小段摘要'
             '（会额外调用一次模型、消耗 token）',
         value: _autoSummarize,
         onChanged: (v) {
@@ -1008,7 +1014,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         trailing: _chevron(scheme),
         onTap: _showPriceDialog,
       ),
-
     ];
   }
 
@@ -1043,10 +1048,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   padding: const EdgeInsets.only(bottom: 8),
                   child: Material(
                     color: AppSettings.chatLayout == layout
-                        ? Theme.of(ctx)
-                            .colorScheme
-                            .primary
-                            .withValues(alpha: 0.08)
+                        ? Theme.of(ctx).colorScheme.primary
+                              .withValues(alpha: 0.08)
                         : Theme.of(ctx).colorScheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(12),
                     child: InkWell(
@@ -1057,7 +1060,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 12),
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
                         child: Row(
                           children: [
                             Icon(
@@ -1075,8 +1080,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                   Text(
                                     layout.label,
                                     style: const TextStyle(
-                                        fontSize: 14,
-                                        fontWeight: FontWeight.w600),
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
@@ -1092,9 +1098,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                               ),
                             ),
                             if (AppSettings.chatLayout == layout)
-                              Icon(Icons.check,
-                                  size: 18,
-                                  color: Theme.of(ctx).colorScheme.primary),
+                              Icon(
+                                Icons.check,
+                                size: 18,
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
                           ],
                         ),
                       ),
@@ -1375,9 +1383,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '${AppSettings.quickReplies.length} 条 · 常驻入口，可先配置再打开上面的开关',
         trailing: _chevron(scheme),
         onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const QuickRepliesScreen()),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const QuickRepliesScreen()));
           // 返回后刷新条数（页面内自行持久化）
           if (mounted) setState(() {});
         },
@@ -1388,9 +1396,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '只改显示、不动原文：导入酒馆正则、逐条开关、对比效果',
         trailing: _chevron(scheme),
         onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const DisplayRegexScreen()),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const DisplayRegexScreen()));
           if (mounted) setState(() {});
         },
       ),
@@ -1398,7 +1406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const SectionHeader('高级前端渲染'),
       _switchRow(
         title: '高级前端渲染',
-        subtitle: '开启后，聊天气泡里的 HTML/CSS 可以显示；自定义主题和插件页面也会生效。默认关闭。',
+        subtitle: '开启后，聊天气泡里的 HTML/CSS 可以显示；自定义主题和插件页面也会生效。默认开启；未选主题时用图书馆背景，顶栏和输入栏半透明。',
         value: AppSettings.advancedRenderingEnabled,
         onChanged: (v) {
           setState(() => AppSettings.advancedRenderingEnabled = v);
@@ -1430,9 +1438,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '新建 / 编辑 / 导入主题，写了 CSS 和可选 JS；再到聊天菜单里套用',
         trailing: _chevron(scheme),
         onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const CustomThemesScreen()),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const CustomThemesScreen()));
           if (mounted) setState(() {});
         },
       ),
@@ -1442,9 +1450,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '导入 zip / .ltp，启用后把 HTML 挂成状态栏、浮层或整页',
         trailing: _chevron(scheme),
         onTap: () async {
-          await Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const HtmlPluginsScreen()),
-          );
+          await Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const HtmlPluginsScreen()));
           if (mounted) setState(() {});
         },
       ),
@@ -1473,9 +1481,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         mainAxisSpacing: 6,
         crossAxisSpacing: 6,
         childAspectRatio: 1.6,
-        children: [
-          for (final value in _themeColors) _buildColorSwatch(value),
-        ],
+        children: [for (final value in _themeColors) _buildColorSwatch(value)],
       ),
       const SizedBox(height: 10),
       const SectionHeader('自定义颜色'),
@@ -1499,7 +1505,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _pickUpdateSource() async {
     final scheme = Theme.of(context).colorScheme;
-    final caption = TextStyle(fontSize: AppType.caption, color: scheme.onSurfaceVariant);
+    final caption = TextStyle(
+      fontSize: AppType.caption,
+      color: scheme.onSurfaceVariant,
+    );
     var mode = AppSettings.updateSourceMode;
     final ctrl = TextEditingController(text: AppSettings.updateCustomMirror);
     final result = await showDialog<(UpdateSourceMode, String)>(
@@ -1518,12 +1527,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ListTile(
                       dense: true,
                       contentPadding: EdgeInsets.zero,
-                      title: Text(option.label, style: const TextStyle(fontSize: AppType.body)),
+                      title: Text(
+                        option.label,
+                        style: const TextStyle(fontSize: AppType.body),
+                      ),
                       subtitle: Text(option.description, style: caption),
                       trailing: Icon(
-                        option == mode ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                        option == mode
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked,
                         size: 20,
-                        color: option == mode ? scheme.primary : scheme.onSurfaceVariant,
+                        color: option == mode
+                            ? scheme.primary
+                            : scheme.onSurfaceVariant,
                       ),
                       onTap: () => setLocal(() => mode = option),
                     ),
@@ -1549,7 +1565,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('取消'),
+            ),
             FilledButton(
               onPressed: () => Navigator.pop(ctx, (mode, ctrl.text)),
               child: const Text('保存'),
@@ -1640,9 +1659,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onTap: () {
           final entry = whatsNewFor(kAppVersion);
           if (entry == null) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('这一版没有单独写更新说明。')),
-            );
+            ScaffoldMessenger.of(context)
+                .showSnackBar(const SnackBar(content: Text('这一版没有单独写更新说明。')));
             return;
           }
           showWhatsNewDialog(context, entry: entry, markSeen: false);
@@ -1654,9 +1672,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '再走一遍：拿 Key、配模型、导入角色',
         trailing: _chevron(scheme),
         onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const OnboardingScreen()),
-          );
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const OnboardingScreen()));
         },
       ),
       const Divider(height: 1),
@@ -1665,9 +1683,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         subtitle: '出问题时先看这里：最近 150 条记录，可以复制发给我',
         trailing: _chevron(scheme),
         onTap: () {
-          Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => const DiagnosticsScreen()),
-          );
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute(builder: (_) => const DiagnosticsScreen()));
         },
       ),
       const Divider(height: 1),
@@ -1709,9 +1727,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       AppSettings.nsfwUnlocked = true;
       _showNsfw = AppSettings.showNsfw;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('已解锁。')),
-    );
+    ScaffoldMessenger.of(context)
+        .showSnackBar(const SnackBar(content: Text('已解锁。')));
   }
 
   /// 滑条上方标签行：名称 + 右侧数值（accent）。
@@ -1858,7 +1875,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? subtitle,
     Widget? trailing,
     IconData? leading,
-  required VoidCallback onTap,
+    required VoidCallback onTap,
   }) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
@@ -1868,10 +1885,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Row(
           children: [
             if (leading != null) ...[
-    Icon(leading, size: 20, color: scheme.onSurfaceVariant),
-    const SizedBox(width: 12),
-    ],
-    Expanded(
+              Icon(leading, size: 20, color: scheme.onSurfaceVariant),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1897,10 +1914,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
               ),
             ),
-            if (trailing != null) ...[
-              const SizedBox(width: 8),
-              trailing,
-            ],
+            if (trailing != null) ...[const SizedBox(width: 8), trailing],
           ],
         ),
       ),
@@ -1940,9 +1954,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: TextStyle(
               fontSize: AppType.caption,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-              color: selected
-                  ? scheme.onSurface
-                  : scheme.onSurfaceVariant,
+              color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
             ),
           ),
         ],
@@ -2040,8 +2052,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('版本 v$kAppVersion',
-                  style: const TextStyle(fontSize: AppType.body)),
+              Text(
+                '版本 v$kAppVersion',
+                style: const TextStyle(fontSize: AppType.body),
+              ),
               const SizedBox(height: 8),
               Text(
                 '一个装在自己手机里的角色扮演聊天应用。角色、对话和设置都留在本机，不经过任何服务器。',
@@ -2125,6 +2139,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 }
+
 /// 次要说明行（13sp 次要色）。
 class _SubLine extends StatelessWidget {
   final String text;
@@ -2258,9 +2273,10 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                   '还没有快捷回复\n新增后可在设置里打开「显示快捷回复」\n让它们出现在聊天输入框上方',
                   textAlign: TextAlign.center,
                   style: TextStyle(
-                      fontSize: 14,
-                      height: 1.6,
-                      color: scheme.onSurfaceVariant),
+                    fontSize: 14,
+                    height: 1.6,
+                    color: scheme.onSurfaceVariant,
+                  ),
                 ),
               ),
             )
@@ -2279,8 +2295,7 @@ class _QuickRepliesScreenState extends State<QuickRepliesScreen> {
                           _items[i],
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style:
-                              const TextStyle(fontSize: AppType.body),
+                          style: const TextStyle(fontSize: AppType.body),
                         ),
                       ),
                       SizedBox(
@@ -2339,8 +2354,12 @@ class _PriceDialogState extends State<_PriceDialog> {
     super.initState();
     String fmt(double v) => v > 0 ? '$v' : '';
     _iCtrl = TextEditingController(text: fmt(AppSettings.priceInputPerMillion));
-    _oCtrl = TextEditingController(text: fmt(AppSettings.priceOutputPerMillion));
-    _cCtrl = TextEditingController(text: fmt(AppSettings.priceCachedPerMillion));
+    _oCtrl = TextEditingController(
+      text: fmt(AppSettings.priceOutputPerMillion),
+    );
+    _cCtrl = TextEditingController(
+      text: fmt(AppSettings.priceCachedPerMillion),
+    );
   }
 
   @override
@@ -2357,10 +2376,11 @@ class _PriceDialogState extends State<_PriceDialog> {
   }
 
   void _save() {
-    Navigator.pop<({double input, double output, double cached})>(
-      context,
-      (input: _parse(_iCtrl), output: _parse(_oCtrl), cached: _parse(_cCtrl)),
-    );
+    Navigator.pop<({double input, double output, double cached})>(context, (
+      input: _parse(_iCtrl),
+      output: _parse(_oCtrl),
+      cached: _parse(_cCtrl),
+    ));
   }
 
   @override
@@ -2380,8 +2400,9 @@ class _PriceDialogState extends State<_PriceDialog> {
             const SizedBox(height: 12),
             TextField(
               controller: _iCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: '输入价格 / 百万 token',
                 hintText: '例如 0.28',
@@ -2392,8 +2413,9 @@ class _PriceDialogState extends State<_PriceDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _oCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: '输出价格 / 百万 token',
                 hintText: '例如 0.42',
@@ -2404,8 +2426,9 @@ class _PriceDialogState extends State<_PriceDialog> {
             const SizedBox(height: 10),
             TextField(
               controller: _cCtrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: const InputDecoration(
                 labelText: '缓存命中输入价（可选）',
                 hintText: '留空 = 跟输入价一样',

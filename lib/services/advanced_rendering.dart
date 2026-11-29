@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 /// 高级前端渲染（v0.50.0）的纯 Dart 决策与文档拼装。
 ///
@@ -12,6 +14,7 @@ import 'dart:math' as math;
 /// - 消息 HTML 只拿到一个 `loadHtmlString` 出来的静态文档，没有
 ///   JavaScriptChannel，因此读不到 AppSettings、API Key、Storage 或别的聊天。
 /// - CSP 默认 `default-src 'none'`，只在允许 JS 时放开 inline script；
+///   测高脚本用一次性 nonce，消息 / 主题自己的 `<script>` 仍然跑不起来。
 ///   仍然禁止网络连接、框架与外部图片（`img-src data:`）。
 /// - 某些 WebView 引擎可能不严格履行 meta CSP（尤其 `<img src="https://…">`
 ///   这类子资源），所以这里的意图是「尽量收紧」，而不是保证绝对断网；
@@ -36,6 +39,9 @@ class AdvancedRendering {
 
   /// 代码围栏里的标签是示例，不按网页渲染。
   static final RegExp _fencedCode = RegExp(r'```[\s\S]*?```');
+
+  /// 测量脚本在页面里的入口名；原生测高只调用它。
+  static const String measureHeightFunction = '__ltMeasureHeight';
 
   /// 保守判断一段显示文本是不是真的带 HTML 标签。
   ///
@@ -64,46 +70,84 @@ class AdvancedRendering {
 
   /// 是否应该把这条消息交给 [HtmlMessageView]。
   ///
-  /// 总开关关着时永远 false —— 这是「默认 v0.47 UI 不变」的硬条件。
+  /// [themeBound] 为 true 表示「总开关开着，且这段聊天绑定了主题」：
+  /// 这时纯文本也走 HTML，让主题 CSS 同时拥有纯文本和 HTML 气泡的外壳。
+  /// 默认 false，保持旧调用 / 旧测试的行为不变。
   static bool shouldRenderMessageHtml({
     required String text,
     required bool advancedRenderingEnabled,
+    bool themeBound = false,
   }) {
     if (!advancedRenderingEnabled) return false;
+    if (themeBound) return true;
     return looksLikeHtml(text);
+  }
+
+  /// 纯文本 → 安全 HTML 片段：转义标记字符，换行变成 `<br>`。
+  ///
+  /// 主题绑定后纯文本也要进 WebView；不转义的话 `a < b` 会被当成标签。
+  static String escapePlainTextAsHtml(String text) {
+    final escaped = text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;')
+        .replaceAll("'", '&#39;');
+    return escaped
+        .replaceAll('\r\n', '\n')
+        .replaceAll('\r', '\n')
+        .replaceAll('\n', '<br>');
   }
 
   /// 气泡内 JS 必须同时满足：总开关开 + 气泡 JS 开关开。
   static bool shouldEnableMessageJs({
     required bool advancedRenderingEnabled,
     required bool bubbleJavascriptEnabled,
-  }) =>
-      advancedRenderingEnabled && bubbleJavascriptEnabled;
+  }) => advancedRenderingEnabled && bubbleJavascriptEnabled;
 
   /// 主题 JS 必须同时满足：总开关开 + 主题脚本开关开。
   /// 气泡 JS 开关不参与，二者彼此独立。
   static bool shouldEnableThemeJs({
     required bool advancedRenderingEnabled,
     required bool themeJavascriptEnabled,
-  }) =>
-      advancedRenderingEnabled && themeJavascriptEnabled;
+  }) => advancedRenderingEnabled && themeJavascriptEnabled;
 
   /// 插件脚本：总开关开 + 插件已启用即可，不受气泡 JS 开关控制。
   static bool shouldEnablePluginJs({
     required bool advancedRenderingEnabled,
     required bool pluginEnabled,
-  }) =>
-      advancedRenderingEnabled && pluginEnabled;
+  }) => advancedRenderingEnabled && pluginEnabled;
 
   /// 气泡 / 插件文档的 CSP。
   ///
   /// [allowScripts] 为 true 时只放开 `script-src 'unsafe-inline'`；
   /// 网络、frame、object、表单仍然全部禁止。
-  static String contentSecurityPolicy({required bool allowScripts}) {
-    final script = allowScripts ? "script-src 'unsafe-inline'" : "script-src 'none'";
+  ///
+  /// [nonce] 只用于「用户脚本关着、但需要跑 App 自己的测高脚本」：
+  /// 此时只允许带这个 nonce 的脚本，页面里普通 `<script>` 和内联事件
+  /// 仍然被 CSP 挡住。
+  static String contentSecurityPolicy({
+    required bool allowScripts,
+    String? nonce,
+  }) {
+    final script = allowScripts
+        ? "script-src 'unsafe-inline'"
+        : (nonce != null && nonce.trim().isNotEmpty
+              ? "script-src 'nonce-${nonce.trim()}'"
+              : "script-src 'none'");
     return "default-src 'none'; img-src data:; style-src 'unsafe-inline'; "
         "font-src 'none'; $script; connect-src 'none'; frame-src 'none'; "
         "object-src 'none'; base-uri 'none'; form-action 'none';";
+  }
+
+  /// 一次性 nonce。每次 `loadHtmlString` 重新生成，不复用。
+  static String newScriptNonce() {
+    final random = math.Random.secure();
+    final buffer = StringBuffer();
+    for (var i = 0; i < 16; i++) {
+      buffer.write(random.nextInt(256).toRadixString(16).padLeft(2, '0'));
+    }
+    return buffer.toString();
   }
 
   /// Flutter Color 转 CSS rgba；不依赖 dart:ui，测试可直接传 int。
@@ -115,30 +159,162 @@ class AdvancedRendering {
     return 'rgba($r, $g, $b, ${a.toStringAsFixed(3)})';
   }
 
+  /// 用 [argb] 的 RGB，换成指定不透明度（忽略原 alpha）。
+  static String cssColorWithAlpha(int argb, double alpha) {
+    final r = (argb >> 16) & 0xFF;
+    final g = (argb >> 8) & 0xFF;
+    final b = argb & 0xFF;
+    final a = alpha.clamp(0.0, 1.0);
+    return 'rgba($r, $g, $b, ${a.toStringAsFixed(3)})';
+  }
+
+  /// 从 `#RGB` / `#RRGGBB` / `rgb()` / `rgba()` 取出 RGB，再套上 [alpha]。
+  /// 解析不了就回退到 `color-mix`，让支持它的 WebView 仍能半透明。
+  static String applyCssAlpha(String color, double alpha) {
+    final trimmed = color.trim();
+    final a = alpha.clamp(0.0, 1.0);
+    final hex6 = RegExp(r'^#([0-9a-fA-F]{6})$').firstMatch(trimmed);
+    if (hex6 != null) {
+      return cssColorWithAlpha(int.parse(hex6.group(1)!, radix: 16), a);
+    }
+    final hex3 = RegExp(r'^#([0-9a-fA-F]{3})$').firstMatch(trimmed);
+    if (hex3 != null) {
+      final h = hex3.group(1)!;
+      final v = int.parse(
+        '${h[0]}${h[0]}${h[1]}${h[1]}${h[2]}${h[2]}',
+        radix: 16,
+      );
+      return cssColorWithAlpha(v, a);
+    }
+    final rgb = RegExp(r'rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)')
+        .firstMatch(trimmed);
+    if (rgb != null) {
+      return 'rgba(${rgb.group(1)}, ${rgb.group(2)}, ${rgb.group(3)}, ${a.toStringAsFixed(3)})';
+    }
+    return 'color-mix(in srgb, $trimmed ${(a * 100).round()}%, transparent)';
+  }
+
+  /// 把主题 CSS 里的相对 `url(...)` 换成 `data:` URI。
+  ///
+  /// - 已有 `data:` / 纯 `#fragment` 保持原样；
+  /// - `http:` / `https:` / `file:` / `//host` / 绝对路径 / `..` 逃逸
+  ///   会被替换成空 `url("")`，配合 CSP 的 `img-src data:` 彻底断网；
+  /// - 找不到对应资源的安全相对路径保持原样，交给浏览器自然失败。
+  static String rewriteCssAssetUrls(
+    String css,
+    Map<String, String> assetDataUris,
+  ) {
+    if (css.isEmpty) return css;
+    final urlRe = RegExp(
+      r'''url\(\s*("([^"]*)"|'([^']*)'|([^)]*?))\s*\)''',
+      caseSensitive: false,
+    );
+    var out = css;
+    for (final match in urlRe.allMatches(css).toList()) {
+      final full = match.group(0) ?? '';
+      final raw = (match.group(2) ?? match.group(3) ?? match.group(4) ?? '')
+          .trim();
+      final replacement = _rewriteAssetUrl(raw, assetDataUris);
+      if (replacement != null) {
+        out = _replaceLiteral(out, full, replacement);
+      }
+    }
+    return out;
+  }
+
+  static String? _rewriteAssetUrl(
+    String raw,
+    Map<String, String> assetDataUris,
+  ) {
+    if (raw.isEmpty) return null;
+    if (raw.startsWith('data:') || raw.startsWith('#')) return null;
+    final lower = raw.toLowerCase();
+    // 网络 / 本机 file 一律不加载。`//host` 是协议相对 URL。
+    if (lower.startsWith('http:') ||
+        lower.startsWith('https:') ||
+        lower.startsWith('file:') ||
+        lower.startsWith('ftp:') ||
+        raw.startsWith('//')) {
+      return 'url("")';
+    }
+    var lookup = raw;
+    final cut = lookup.indexOf(RegExp(r'[?#]'));
+    if (cut >= 0) lookup = lookup.substring(0, cut);
+    while (lookup.startsWith('./')) {
+      lookup = lookup.substring(2);
+    }
+    if (!_isSafeAssetPath(lookup)) return 'url("")';
+    final data = assetDataUris[lookup];
+    if (data == null || data.isEmpty) return null;
+    return 'url("$data")';
+  }
+
+  /// 资源相对路径：不许绝对路径、反斜杠、scheme、`..` 段。
+  static bool _isSafeAssetPath(String raw) {
+    if (raw.trim().isEmpty) return false;
+    if (raw.startsWith('/') || raw.startsWith('\\')) return false;
+    if (raw.contains('\\')) return false;
+    if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(raw)) return false;
+    String decoded = raw;
+    try {
+      decoded = Uri.decodeFull(raw);
+    } catch (_) {
+      return false;
+    }
+    if (decoded.contains('\\')) return false;
+    if (RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(decoded)) return false;
+    for (final part in decoded.replaceAll('\\', '/').split('/')) {
+      if (part == '..') return false;
+    }
+    return true;
+  }
+
+  /// 把 `data:...;base64,...` 解成字节；格式不对就返回 null。
+  static Uint8List? bytesFromDataUri(String? uri) {
+    if (uri == null || uri.isEmpty) return null;
+    const marker = ';base64,';
+    final i = uri.indexOf(marker);
+    if (!uri.startsWith('data:') || i < 0) return null;
+    try {
+      return Uint8List.fromList(base64Decode(uri.substring(i + marker.length)));
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 把一条消息 / 一个插件片段包成完整 HTML 文档。
   ///
   /// [bodyHtml] 是原始内容（消息 HTML 或插件片段），[themeCss] 是用户主题 CSS。
-  /// [extraCssVariables] 用于插件文档的 `--lt-inset-*` 变量。
+  /// [defaultCss] 是内置默认样式（例如默认气泡），一定在 [themeCss] 之前，
+  /// 方便主题覆盖；[extraCssVariables] 用于 `--lt-*` 变量。
   static String buildDocument({
     required String bodyHtml,
     required String textColor,
     required String backgroundColor,
     double fontSize = 15,
     String themeCss = '',
+    String defaultCss = '',
     bool allowScripts = false,
+    String? scriptNonce,
+    String extraBodyHtml = '',
     Map<String, String> extraCssVariables = const {},
     String bodyClass = 'lt-html-body',
+    String htmlClass = '',
   }) {
-    final csp = contentSecurityPolicy(allowScripts: allowScripts);
+    final csp = contentSecurityPolicy(
+      allowScripts: allowScripts,
+      nonce: scriptNonce,
+    );
     final vars = StringBuffer();
     extraCssVariables.forEach((key, value) {
       if (!key.startsWith('--')) return;
       vars.writeln('  $key: $value;');
     });
+    final defaults = defaultCss.trim();
     final theme = themeCss.trim();
     return '''
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN"${htmlClass.isEmpty ? '' : ' class="$htmlClass"'}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
@@ -169,17 +345,45 @@ ${vars.toString().trimRight()}
   table { max-width: 100%; border-collapse: collapse; }
   pre, code { white-space: pre-wrap; overflow-wrap: anywhere; }
   a { color: inherit; text-decoration: underline; }
+${defaults.isEmpty ? '' : '  /* ---- 默认样式（主题 CSS 之前，可被覆盖） ---- */\n$defaults\n'}
 ${theme.isEmpty ? '' : '  /* ---- 当前聊天主题 CSS ---- */\n$theme\n'}
 </style>
 </head>
 <body class="$bodyClass">
 $bodyHtml
+$extraBodyHtml
 </body>
 </html>
 ''';
   }
 
+  /// 默认气泡样式：复刻旧的 Flutter 原生气泡，但完全由 CSS 拥有。
+  ///
+  /// 主题 CSS 在这之后注入，所以「清爽气泡 / 小说 / 对话高亮」可以直接覆盖。
+  static String buildDefaultBubbleCss() => '''
+  .lt-message {
+    box-sizing: border-box;
+    padding: 10px 14px;
+    border-radius: 16px;
+    color: var(--lt-text);
+  }
+  .lt-message > :first-child { margin-top: 0; }
+  .lt-message > :last-child { margin-bottom: 0; }
+  .lt-message.lt-user {
+    background: var(--lt-user-bg);
+    border-radius: 16px 16px 4px 16px;
+  }
+  .lt-message.lt-assistant {
+    background: var(--lt-assistant-bg);
+    border: 1px solid var(--lt-outline);
+    border-radius: 16px 16px 16px 4px;
+  }
+''';
+
   /// 气泡消息文档快捷入口。
+  ///
+  /// 文档本身 transparent，气泡底色由 `.lt-message.lt-user` /
+  /// `.lt-message.lt-assistant` 的 CSS 变量决定；[role] 决定用哪一条规则。
   static String buildMessageDocument({
     required String messageHtml,
     required String textColor,
@@ -187,16 +391,103 @@ $bodyHtml
     double fontSize = 15,
     String themeCss = '',
     bool allowScripts = false,
-  }) =>
-      buildDocument(
-        bodyHtml: '<div class="lt-message">$messageHtml</div>',
-        textColor: textColor,
-        backgroundColor: backgroundColor,
-        fontSize: fontSize,
-        themeCss: themeCss,
-        allowScripts: allowScripts,
-        bodyClass: 'lt-html-body lt-message-body',
-      );
+    String role = 'assistant',
+    String? surfaceColor,
+    String? primaryColor,
+    String? outlineColor,
+    String? userBackgroundColor,
+    String? assistantBackgroundColor,
+    Map<String, String> assetDataUris = const {},
+    bool hasBackground = false,
+  }) {
+    final safeRole = role == 'user' ? 'user' : 'assistant';
+    final surface = surfaceColor ?? backgroundColor;
+    final primary = primaryColor ?? textColor;
+    var outline = outlineColor ?? 'rgba(128, 128, 128, 0.24)';
+    var userBg = userBackgroundColor ?? surface;
+    var assistantBg = assistantBackgroundColor ?? surface;
+    // 主题带背景图且未改掉默认变量时：气泡半透明，场景能透出来。
+    if (hasBackground) {
+      userBg = applyCssAlpha(primary, 0.42);
+      assistantBg = 'rgba(16, 14, 18, 0.620)';
+      outline = 'rgba(255, 255, 255, 0.140)';
+    }
+    final nonce = newScriptNonce();
+    final rewrittenCss = rewriteCssAssetUrls(themeCss, assetDataUris);
+    return buildDocument(
+      bodyHtml:
+          '<div class="lt-message lt-$safeRole">$messageHtml</div>\n'
+          '<script nonce="$nonce">\n$_measurementScriptBody\n</script>',
+      textColor: textColor,
+      // 气泡底色由 CSS 负责；WebView 文档必须透明，不能再垫一层 Flutter 色。
+      backgroundColor: 'transparent',
+      fontSize: fontSize,
+      themeCss: rewrittenCss,
+      defaultCss: buildDefaultBubbleCss(),
+      allowScripts: allowScripts,
+      scriptNonce: nonce,
+      extraCssVariables: {
+        '--lt-text': textColor,
+        '--lt-surface': surface,
+        '--lt-primary': primary,
+        '--lt-outline': outline,
+        '--lt-user-bg': userBg,
+        '--lt-assistant-bg': assistantBg,
+        '--lt-wash-base': hasBackground ? 'transparent' : surface,
+      },
+      bodyClass: 'lt-html-body lt-message-body',
+    );
+  }
+
+  /// 聊天背景层文档：html / body 都带 `lt-chat-bg`，背景完全由主题 CSS 决定。
+  ///
+  /// 主题在编辑器里选了背景图但 CSS 没写 `url(...)` 时，这里补一条
+  /// 默认的 cover / center 规则，保证选图后立刻能看到。
+  static String buildChatBackgroundDocument({
+    required String themeCss,
+    String? backgroundDataUri,
+    String textColor = '#000000',
+    Map<String, String> assetDataUris = const {},
+    double? minHeightPx,
+  }) {
+    final rewrittenCss = rewriteCssAssetUrls(themeCss, assetDataUris);
+    final minHeight = (minHeightPx != null && minHeightPx > 0)
+        ? '${minHeightPx.round()}px'
+        : '100%';
+    final imageRule = backgroundDataUri != null && backgroundDataUri.isNotEmpty
+        ? '  html.lt-chat-bg, body.lt-chat-bg {\n'
+              '    background-image: url("$backgroundDataUri");\n'
+              '    background-size: cover;\n'
+              '    background-position: center;\n'
+              '    background-repeat: no-repeat;\n'
+              '  }\n'
+        : '';
+    final defaultCss =
+        '''
+  html.lt-chat-bg, body.lt-chat-bg {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: $minHeight;
+    min-height: $minHeight;
+    background-color: transparent;
+    background-attachment: fixed;
+  }
+$imageRule''';
+    return buildDocument(
+      bodyHtml: minHeightPx != null && minHeightPx > 0
+          ? '<div style="width:100%;min-height:${minHeightPx.round()}px"></div>'
+          : '',
+      textColor: textColor,
+      backgroundColor: 'transparent',
+      fontSize: 13,
+      themeCss: rewrittenCss,
+      defaultCss: defaultCss,
+      allowScripts: false,
+      bodyClass: 'lt-chat-bg',
+      htmlClass: 'lt-chat-bg',
+    );
+  }
 
   /// 插件挂载文档：给插件自己的 CSS 变量，保留片段原样。
   static String buildPluginDocument({
@@ -207,17 +498,16 @@ $bodyHtml
     bool allowScripts = true,
     Map<String, String> cssVariables = const {},
     double fontSize = 13,
-  }) =>
-      buildDocument(
-        bodyHtml: fragmentHtml,
-        textColor: textColor,
-        backgroundColor: backgroundColor,
-        fontSize: fontSize,
-        themeCss: themeCss,
-        allowScripts: allowScripts,
-        extraCssVariables: cssVariables,
-        bodyClass: 'lt-html-body lt-plugin-body',
-      );
+  }) => buildDocument(
+    bodyHtml: fragmentHtml,
+    textColor: textColor,
+    backgroundColor: backgroundColor,
+    fontSize: fontSize,
+    themeCss: themeCss,
+    allowScripts: allowScripts,
+    extraCssVariables: cssVariables,
+    bodyClass: 'lt-html-body lt-plugin-body',
+  );
 
   /// 主题 JS 的隔离运行文档。
   ///
@@ -228,21 +518,21 @@ $bodyHtml
     required String themeJs,
     required String textColor,
     required String backgroundColor,
-  }) =>
-      buildDocument(
-        bodyHtml: '<div id="lt-theme-root"></div>\n<script>\n$themeJs\n</script>',
-        textColor: textColor,
-        backgroundColor: backgroundColor,
-        fontSize: 13,
-        themeCss: themeCss,
-        allowScripts: true,
-        bodyClass: 'lt-html-body lt-theme-body',
-      );
+  }) => buildDocument(
+    bodyHtml: '<div id="lt-theme-root"></div>\n<script>\n$themeJs\n</script>',
+    textColor: textColor,
+    backgroundColor: backgroundColor,
+    fontSize: 13,
+    themeCss: themeCss,
+    allowScripts: true,
+    bodyClass: 'lt-html-body lt-theme-body',
+  );
 
   /// 无 JS 时的内容高度粗估：按可见字符数折行，再留一点标签高度。
   ///
   /// 目的是让一行 `<span>红色</span>` 得到紧凑气泡，而不是 400px 空白。
   /// 返回值已含上下 8px 的呼吸空间，并夹在 [minHeight]–[maxHeight]。
+  /// WebView 实测成功后会替换掉这个保守值。
   static double estimateHeight(
     String html, {
     required double width,
@@ -254,10 +544,10 @@ $bodyHtml
     final usableWidth = math.max(40.0, width - 4);
     // 中文字符宽 ≈ fontSize，西文约 0.55；按保守的 0.72 折算平均宽度。
     final charsPerLine = math.max(6, (usableWidth / (fontSize * 0.72)).floor());
-    final explicitBreaks = RegExp(r'<br\s*/?>|</\s*(div|p|li|tr|h[1-6])\s*>',
-            caseSensitive: false)
-        .allMatches(html)
-        .length;
+    final explicitBreaks = RegExp(
+      r'<br\s*/?>|</\s*(div|p|li|tr|h[1-6])\s*>',
+      caseSensitive: false,
+    ).allMatches(html).length;
     final textLines = text.isEmpty ? 1 : (text.length / charsPerLine).ceil();
     final lines = math.max(1, textLines + explicitBreaks);
     final height = lines * fontSize * 1.5 + 16;
@@ -267,8 +557,10 @@ $bodyHtml
   /// 粗略取可见文本：去掉 style/script 内容与标签，解码几个常见实体。
   static String _visibleText(String html) {
     var out = html.replaceAll(
-      RegExp(r'<\s*(style|script)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>',
-          caseSensitive: false),
+      RegExp(
+        r'<\s*(style|script)\b[^>]*>[\s\S]*?<\s*/\s*\1\s*>',
+        caseSensitive: false,
+      ),
       ' ',
     );
     out = out.replaceAll(RegExp(r'<[^>]+>'), ' ');
@@ -281,6 +573,44 @@ $bodyHtml
         .replaceAll('&#39;', "'");
     return out.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
+
+  /// 按字面量替换（CSS 不是正则），替换值里的 `$` 也不做组展开。
+  static String _replaceLiteral(String input, String target, String value) {
+    if (target.isEmpty) return input;
+    return input.replaceFirstMapped(
+      RegExp(RegExp.escape(target)),
+      (_) => value,
+    );
+  }
+
+  static const String _measurementScriptBody = r'''
+window.__ltMeasureHeight = function () {
+  try {
+    var doc = document.documentElement;
+    var body = document.body;
+    var msg = document.querySelector('.lt-message');
+    var h = Math.max(body ? body.scrollHeight : 0, doc ? doc.scrollHeight : 0);
+    if (msg) {
+      var style = window.getComputedStyle(msg);
+      var mt = parseFloat(style.marginTop) || 0;
+      var mb = parseFloat(style.marginBottom) || 0;
+      var extra = mt + mb;
+      var bp = body ? window.getComputedStyle(body) : null;
+      if (bp) {
+        extra += (parseFloat(bp.paddingTop) || 0) +
+          (parseFloat(bp.paddingBottom) || 0);
+      }
+      h = Math.max(h, Math.ceil(msg.getBoundingClientRect().height + extra));
+    }
+    return Math.ceil(h);
+  } catch (e) {
+    return Math.max(
+      document.body ? document.body.scrollHeight : 0,
+      document.documentElement ? document.documentElement.scrollHeight : 0
+    );
+  }
+};
+''';
 
   static String _num(double v) {
     if (v == v.roundToDouble()) return v.round().toString();
