@@ -1,12 +1,12 @@
 # 轻酒馆 LiteTavern
 
-> 简洁、克制的 Android AI 角色扮演客户端。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。当前版本 **v0.49.0**。
+> 简洁、克制的 Android AI 角色扮演客户端。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。当前版本 **v0.50.0**。
 
 [![Release](https://img.shields.io/github/v/release/Alorith-H/LiteTavern?sort=semver&label=Release)](https://github.com/Alorith-H/LiteTavern/releases)
 [![Site](https://img.shields.io/badge/site-alorith--h.github.io-111111)](https://alorith-h.github.io/LiteTavern/)
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3ddc84)](https://alorith-h.github.io/LiteTavern/)
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569b?logo=flutter&logoColor=white)](https://flutter.dev)
-[![Tests](https://img.shields.io/badge/tests-713%20passed-brightgreen)](#开发)
+[![Tests](https://img.shields.io/badge/tests-719%20passed-brightgreen)](#开发)
 [![License](https://img.shields.io/github/license/Alorith-H/LiteTavern)](LICENSE)
 
 **作者：Alorith** · 问题与建议：[Issues](https://github.com/Alorith-H/LiteTavern/issues)
@@ -15,7 +15,9 @@
 
 轻酒馆（LiteTavern）是一个 Android 端的 AI 角色扮演客户端：不内嵌模型，填入自己的 API 地址与密钥即可开始。界面走深色极简风，对话、角色和设置都留在这台手机上。
 
-v0.49.0 在酒馆核心玩法之外，补上这些日常会用到的能力：
+v0.50.0 把对话页和首页重新收拾了一遍：行距更松、回复像纸卡，首页的角色和群聊排成了卡片。
+
+v0.49.0 补上的这些日常能力也仍然在：
 
 - **加密备份与恢复前快照。** 导出可以设密码；不设密码时仍是普通 zip，旧的未加密备份也能恢复。每次恢复前会在本机留一份快照，用来撤销。
 - **消息回收站。** 删除一条、删除这条及以后、清空对话、删除整段聊天，都可以还原。
@@ -121,7 +123,7 @@ lib/
 ├── services/                 存储、API、提示词、世界书、摘要、生成管理、
 │                             市场、翻译、导出、token 估算等
 └── widgets/                  通用组件、分段胶囊、建议回复条
-test/                         单元 + Widget 测试（52 个文件，713 例）
+test/                         单元 + Widget 测试（53 个文件，719 例）
 ```
 
 ## 已知边界

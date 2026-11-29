@@ -51,14 +51,16 @@ void main() {
       expect(mine.bubble, isTrue);
       expect(mine.alignRight, isTrue);
       expect(mine.maxWidthFactor, closeTo(0.78, 1e-9));
-      expect(mine.horizontalPadding, 14);
+      expect(mine.horizontalPadding, 16);
+      expect(mine.verticalPadding, 12);
       expect(mine.userAccentBar, isFalse);
 
       final theirs =
           MessageLayoutStyle.of(ChatLayout.bubble, isUser: false);
       expect(theirs.bubble, isTrue);
       expect(theirs.alignRight, isFalse);
-      expect(theirs.maxWidthFactor, closeTo(0.78, 1e-9));
+      // v0.50.0：角色回复略宽，给长段落更舒服的行宽。
+      expect(theirs.maxWidthFactor, closeTo(0.88, 1e-9));
     });
 
     test('小说模式：整行、不靠右、无气泡；你的话带左侧细线', () {

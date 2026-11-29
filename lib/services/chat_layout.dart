@@ -77,9 +77,10 @@ class MessageLayoutStyle {
         return MessageLayoutStyle(
           bubble: true,
           alignRight: isUser,
-          maxWidthFactor: 0.78,
-          horizontalPadding: 14,
-          verticalPadding: 10,
+          // v0.50.0：角色回复比用户气泡略宽，给长段落一个舒服的行宽。
+          maxWidthFactor: isUser ? 0.78 : 0.88,
+          horizontalPadding: 16,
+          verticalPadding: 12,
           verticalMargin: 5,
           showSenderLabel: true,
           userAccentBar: false,
