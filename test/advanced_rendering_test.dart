@@ -244,6 +244,80 @@ void main() {
     });
   });
 
+  group('内置主题预设', () {
+    test('三个预设排在列表最前：有 CSS、无 JS、标记 builtIn', () async {
+      final all = await CustomThemeStore.list();
+      expect(all.length, greaterThanOrEqualTo(3));
+      expect(
+        all.take(3).map((t) => t.id).toList(),
+        ['builtin_fresh', 'builtin_novel', 'builtin_highlight'],
+      );
+      expect(
+        all.take(3).map((t) => t.name).toList(),
+        ['清爽气泡', '小说', '对话高亮'],
+      );
+      for (final theme in all.take(3)) {
+        expect(theme.builtIn, isTrue);
+        expect(theme.isBuiltIn, isTrue);
+        expect(theme.hasCss, isTrue);
+        expect(theme.customJs, isEmpty);
+      }
+    });
+
+    test('load / bindChat / loadForChat 都能解析内置 id', () async {
+      final loaded = await CustomThemeStore.load('builtin_novel');
+      expect(loaded, isNotNull);
+      expect(loaded!.name, '小说');
+      expect(loaded.builtIn, isTrue);
+
+      await CustomThemeStore.bindChat('chat-builtin', 'builtin_novel');
+      final forChat = await CustomThemeStore.loadForChat('chat-builtin');
+      expect(forChat?.id, 'builtin_novel');
+      expect(forChat?.customCss, loaded.customCss);
+
+      await CustomThemeStore.bindChat('chat-builtin', null);
+      expect(await CustomThemeStore.loadForChat('chat-builtin'), isNull);
+    });
+
+    test('delete 内置 id 不会把它从列表里删掉', () async {
+      await CustomThemeStore.delete('builtin_fresh');
+      final all = await CustomThemeStore.list();
+      expect(all.map((t) => t.id), contains('builtin_fresh'));
+      expect(await CustomThemeStore.load('builtin_fresh'), isNotNull);
+    });
+
+    test('save 拒绝覆盖内置；复制成新用户主题后可保存', () async {
+      final preset = await CustomThemeStore.load('builtin_highlight');
+      expect(preset, isNotNull);
+      await expectLater(
+        CustomThemeStore.save(preset!),
+        throwsA(isA<StateError>()),
+      );
+
+      final copy = preset.copyWith(
+        id: CustomThemeStore.newThemeId(),
+        name: '我的高亮',
+        builtIn: false,
+      );
+      await CustomThemeStore.save(copy);
+      final loaded = await CustomThemeStore.load(copy.id);
+      expect(loaded, isNotNull);
+      expect(loaded!.builtIn, isFalse);
+      expect(loaded.name, '我的高亮');
+      expect(loaded.customCss, preset.customCss);
+
+      final all = await CustomThemeStore.list();
+      expect(all.map((t) => t.id), contains(copy.id));
+      expect(all.map((t) => t.id), contains('builtin_highlight'));
+    });
+
+    test('未绑定 / id 缺失仍返回 null（默认 UI 不变）', () async {
+      expect(await CustomThemeStore.loadForChat('chat-none'), isNull);
+      expect(await CustomThemeStore.load('missing-theme'), isNull);
+      expect(await CustomThemeStore.load(''), isNull);
+    });
+  });
+
   group('插件挂载解析', () {
     test('有效挂载点与查询参数', () {
       expect(HtmlMount.parse('/chat/body/end')?.surface, '/chat/body/end');

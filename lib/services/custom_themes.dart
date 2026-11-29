@@ -16,27 +16,34 @@ class CustomTheme {
   final String customCss;
   final String customJs;
 
+  /// 内置预设：只读、不可覆盖 / 删除；复制成新主题后才是普通用户主题。
+  final bool builtIn;
+
   const CustomTheme({
     required this.id,
     required this.name,
     this.customCss = '',
     this.customJs = '',
+    this.builtIn = false,
   });
 
   bool get hasCss => customCss.trim().isNotEmpty;
   bool get hasJs => customJs.trim().isNotEmpty;
+  bool get isBuiltIn => builtIn;
 
   CustomTheme copyWith({
     String? id,
     String? name,
     String? customCss,
     String? customJs,
+    bool? builtIn,
   }) =>
       CustomTheme(
         id: id ?? this.id,
         name: name ?? this.name,
         customCss: customCss ?? this.customCss,
         customJs: customJs ?? this.customJs,
+        builtIn: builtIn ?? this.builtIn,
       );
 
   Map<String, dynamic> toJson() => {
@@ -62,12 +69,131 @@ class CustomTheme {
 
 /// 主题库文件存储：`<docs>/custom_themes/<id>.json`，
 /// 每段聊天的绑定放在 `<docs>/custom_themes/bindings.json`。
+///
+/// 内置预设不落盘：id 固定、只读，[list] 永远把它们排在用户主题前面。
 class CustomThemeStore {
   CustomThemeStore._();
 
   static const int maxEntries = 2000;
   static const int maxUncompressedBytes = 64 * 1024 * 1024;
   static const int maxSingleFileBytes = 8 * 1024 * 1024;
+
+  /// 只读 CSS 预设（无 JS）。它们只在「高级前端渲染」打开且绑定到聊天后，
+  /// 作用于 `.lt-message` / `.lt-html-body` / `.lt-message-body` 这些 HTML 面，
+  /// 不碰原生顶栏、输入框和按钮。
+  ///
+  /// 对话高亮只覆盖 HTML 元素（blockquote / q / em / strong 等）。
+  /// 裸的「」是文本节点，纯 CSS 选不到；这里为了不引入 JS，接受这个限制。
+  static const List<CustomTheme> builtins = [
+    CustomTheme(
+      id: 'builtin_fresh',
+      name: '清爽气泡',
+      builtIn: true,
+      customCss: r'''
+/* 清爽气泡：比默认更松一点的排版，仍然是气泡。 */
+.lt-html-body.lt-message-body .lt-message {
+  line-height: 1.72;
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: rgba(128, 128, 128, 0.06);
+}
+.lt-message p {
+  margin: 0.55em 0;
+}
+.lt-message p:first-child {
+  margin-top: 0;
+}
+.lt-message p:last-child {
+  margin-bottom: 0;
+}
+.lt-message li + li {
+  margin-top: 0.35em;
+}
+''',
+    ),
+    CustomTheme(
+      id: 'builtin_novel',
+      name: '小说',
+      builtIn: true,
+      customCss: r'''
+/* 小说：扁平阅读版式，弱化气泡装饰，拉大行距与段距。 */
+.lt-html-body.lt-message-body {
+  background: transparent;
+}
+.lt-html-body.lt-message-body .lt-message {
+  line-height: 1.95;
+  padding: 2px 4px;
+  border-radius: 0;
+  background: transparent;
+  letter-spacing: 0.01em;
+}
+.lt-message p {
+  margin: 0 0 1.05em;
+}
+.lt-message p:last-child {
+  margin-bottom: 0;
+}
+.lt-message blockquote {
+  margin: 1em 0;
+  padding-left: 0.9em;
+  border-left: 2px solid rgba(128, 128, 128, 0.4);
+}
+''',
+    ),
+    CustomTheme(
+      id: 'builtin_highlight',
+      name: '对话高亮',
+      builtIn: true,
+      customCss: r'''
+/* 对话高亮：引用、引号、斜体与加粗用更强的强调色。
+   裸「」文本节点无法用 CSS 选中；这里只覆盖 HTML 标签，不引入 JS。 */
+:root {
+  --lt-accent: #7b2fa8;
+  --lt-accent-soft: rgba(123, 47, 168, 0.12);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lt-accent: #d7a6ff;
+    --lt-accent-soft: rgba(215, 166, 255, 0.16);
+  }
+}
+.lt-message blockquote,
+.lt-message q {
+  margin: 0.55em 0;
+  padding: 0.35em 0.7em;
+  border-left: 3px solid var(--lt-accent);
+  border-radius: 6px;
+  background: var(--lt-accent-soft);
+}
+.lt-message em,
+.lt-message i,
+.lt-message cite {
+  color: var(--lt-accent);
+  font-style: italic;
+}
+.lt-message strong,
+.lt-message b {
+  color: var(--lt-accent);
+  font-weight: 700;
+}
+.lt-message q::before {
+  content: "「";
+}
+.lt-message q::after {
+  content: "」";
+}
+''',
+    ),
+  ];
+
+  static CustomTheme? builtinById(String id) {
+    for (final theme in builtins) {
+      if (theme.id == id) return theme;
+    }
+    return null;
+  }
+
+  static bool isBuiltInId(String id) => builtinById(id) != null;
 
   static Directory get _root =>
       Directory('${Storage.docsDir.path}/custom_themes');
@@ -90,25 +216,29 @@ class CustomThemeStore {
       File('${_root.path}/${_safeFileName(id)}.json');
 
   static Future<List<CustomTheme>> list() async {
-    final out = <CustomTheme>[];
-    if (!await _root.exists()) return out;
-    await for (final entity in _root.list()) {
-      if (entity is! File || !entity.path.endsWith('.json')) continue;
-      if (entity.path.endsWith('bindings.json')) continue;
-      try {
-        final raw = jsonDecode(await entity.readAsString());
-        final theme = CustomTheme.fromJson(raw);
-        if (theme != null) out.add(theme);
-      } catch (_) {
-        // 坏文件跳过，界面里可以删掉重来
+    final users = <CustomTheme>[];
+    if (await _root.exists()) {
+      await for (final entity in _root.list()) {
+        if (entity is! File || !entity.path.endsWith('.json')) continue;
+        if (entity.path.endsWith('bindings.json')) continue;
+        try {
+          final raw = jsonDecode(await entity.readAsString());
+          final theme = CustomTheme.fromJson(raw);
+          // 文件里即使写了 builtIn 也不认；内置预设只认固定 id。
+          if (theme != null) users.add(theme);
+        } catch (_) {
+          // 坏文件跳过，界面里可以删掉重来
+        }
       }
     }
-    out.sort((a, b) => a.name.compareTo(b.name));
-    return out;
+    users.sort((a, b) => a.name.compareTo(b.name));
+    return [...builtins, ...users];
   }
 
   static Future<CustomTheme?> load(String id) async {
     if (id.trim().isEmpty) return null;
+    final builtin = builtinById(id);
+    if (builtin != null) return builtin;
     final file = _fileFor(id);
     if (!await file.exists()) return null;
     try {
@@ -118,12 +248,17 @@ class CustomThemeStore {
     }
   }
 
+  /// 保存用户主题。内置预设不可覆盖；要改就先复制成新的用户主题。
   static Future<void> save(CustomTheme theme) async {
+    if (theme.builtIn || isBuiltInId(theme.id)) {
+      throw StateError('内置预设不能覆盖，请先复制为新的自定义主题');
+    }
     await _ensureRoot();
     await _fileFor(theme.id).writeAsString(jsonEncode(theme.toJson()));
   }
 
   static Future<void> delete(String id) async {
+    if (isBuiltInId(id)) return;
     final file = _fileFor(id);
     if (await file.exists()) await file.delete();
     final map = await _readBindings();

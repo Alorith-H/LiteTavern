@@ -21,6 +21,9 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         speech.attach(flutterEngine.dartExecutor.binaryMessenger)
+        // 权限 / 系统 UI 结果通过 ActivityAware 监听器送达，避免只依赖
+        // FlutterActivity.onRequestPermissionsResult 时结果丢失。
+        flutterEngine.plugins.add(SpeechPlugin(speech))
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, installerChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -87,6 +90,11 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         speech.onRequestPermissionsResult(requestCode, grantResults)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        speech.onActivityResult(requestCode, resultCode, data)
     }
 
     /** 是否已允许本应用安装 APK（Android 8.0+ 需要用户在设置里打开一次）。 */

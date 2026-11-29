@@ -59,6 +59,10 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
   }
 
   Future<void> _edit(CustomTheme theme) async {
+    if (theme.isBuiltIn) {
+      await _copyBuiltIn(theme);
+      return;
+    }
     final edited = await showDialog<CustomTheme>(
       context: context,
       builder: (_) => _ThemeEditDialog(initial: theme),
@@ -67,6 +71,23 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
     await CustomThemeStore.save(edited);
     await _load();
     _toast('已保存「${edited.name}」');
+  }
+
+  /// 内置预设只读：复制成新的用户主题（新 id）后才能编辑。
+  Future<void> _copyBuiltIn(CustomTheme theme) async {
+    final copy = theme.copyWith(
+      id: CustomThemeStore.newThemeId(),
+      name: '${theme.name}（副本）',
+      builtIn: false,
+    );
+    final created = await showDialog<CustomTheme>(
+      context: context,
+      builder: (_) => _ThemeEditDialog(initial: copy),
+    );
+    if (created == null) return;
+    await CustomThemeStore.save(created);
+    await _load();
+    _toast('已另存为「${created.name}」，可以继续编辑');
   }
 
   Future<void> _delete(CustomTheme theme) async {
@@ -118,9 +139,81 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
     }
   }
 
+  Widget _themeTile(CustomTheme theme, ColorScheme scheme) {
+    final builtIn = theme.isBuiltIn;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(
+        builtIn ? Icons.auto_awesome_outlined : Icons.palette_outlined,
+        color: scheme.onSurfaceVariant,
+      ),
+      title: Row(
+        children: [
+          Flexible(
+            child: Text(
+              theme.name,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: AppType.body,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+          if (builtIn) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                '预设',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: scheme.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      subtitle: Text(
+        builtIn
+            ? '内置 · 只影响 HTML 气泡 · 不可删除，可复制后编辑'
+            : '${theme.hasCss ? '${theme.customCss.length} 字 CSS' : '无 CSS'}'
+                '${theme.hasJs ? ' · 有 JS' : ' · 无 JS'}',
+        style: TextStyle(
+          fontSize: AppType.caption,
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+      trailing: PopupMenuButton<String>(
+        tooltip: '更多',
+        onSelected: (value) {
+          if (value == 'edit') _edit(theme);
+          if (value == 'copy') _copyBuiltIn(theme);
+          if (value == 'delete') _delete(theme);
+        },
+        itemBuilder: (_) => [
+          if (builtIn)
+            const PopupMenuItem(value: 'copy', child: Text('复制为我的主题'))
+          else ...[
+            const PopupMenuItem(value: 'edit', child: Text('编辑')),
+            const PopupMenuItem(value: 'delete', child: Text('删除')),
+          ],
+        ],
+      ),
+      onTap: () => _edit(theme),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final presets = _themes.where((t) => t.isBuiltIn).toList(growable: false);
+    final users = _themes.where((t) => !t.isBuiltIn).toList(growable: false);
     return Scaffold(
       appBar: AppBar(
         title: const Text('自定义主题'),
@@ -150,7 +243,37 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
             ),
           ),
           const SizedBox(height: 12),
-          if (_themes.isEmpty)
+          if (presets.isNotEmpty) ...[
+            Text(
+              '预设（内置）',
+              style: TextStyle(
+                fontSize: AppType.caption,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 2),
+            for (final theme in presets) ...[
+              _themeTile(theme, scheme),
+              const Divider(height: 1),
+            ],
+            const SizedBox(height: 14),
+          ],
+          if (users.isNotEmpty) ...[
+            Text(
+              '我的主题',
+              style: TextStyle(
+                fontSize: AppType.caption,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: 2),
+            for (final theme in users) ...[
+              _themeTile(theme, scheme),
+              const Divider(height: 1),
+            ],
+          ] else if (presets.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 48),
               child: Column(
@@ -177,41 +300,16 @@ class _CustomThemesScreenState extends State<CustomThemesScreen> {
               ),
             )
           else
-            for (final theme in _themes) ...[
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.palette_outlined,
-                    color: scheme.onSurfaceVariant),
-                title: Text(
-                  theme.name,
-                  style: const TextStyle(
-                    fontSize: AppType.body,
-                    fontWeight: FontWeight.w500,
-                  ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                '还没有自己的主题。点右上角 + 新建，或导入含 custom.css 的 zip。',
+                style: TextStyle(
+                  fontSize: AppType.caption,
+                  color: scheme.onSurfaceVariant,
                 ),
-                subtitle: Text(
-                  '${theme.hasCss ? '${theme.customCss.length} 字 CSS' : '无 CSS'}'
-                  '${theme.hasJs ? ' · 有 JS' : ' · 无 JS'}',
-                  style: TextStyle(
-                    fontSize: AppType.caption,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                trailing: PopupMenuButton<String>(
-                  tooltip: '更多',
-                  onSelected: (value) {
-                    if (value == 'edit') _edit(theme);
-                    if (value == 'delete') _delete(theme);
-                  },
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'edit', child: Text('编辑')),
-                    PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ],
-                ),
-                onTap: () => _edit(theme),
               ),
-              const Divider(height: 1),
-            ],
+            ),
         ],
       ),
     );
@@ -333,6 +431,8 @@ class _ThemeEditDialogState extends State<_ThemeEditDialog> {
 Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
   final themes = await CustomThemeStore.list();
   final current = await CustomThemeStore.themeIdForChat(chatId);
+  final presets = themes.where((t) => t.isBuiltIn).toList(growable: false);
+  final users = themes.where((t) => !t.isBuiltIn).toList(growable: false);
   if (!context.mounted) return false;
   const clearValue = '__lt_clear_theme__';
   final selected = await showModalBottomSheet<String>(
@@ -340,6 +440,24 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
     showDragHandle: true,
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
+      Widget tile(CustomTheme theme) => ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(theme.name),
+            subtitle: Text(
+              theme.isBuiltIn
+                  ? '预设 · 只影响 HTML 气泡 · 内置只读'
+                  : '${theme.hasCss ? '有 CSS' : '无 CSS'}'
+                      '${theme.hasJs ? ' · 有 JS' : ''}',
+              style: TextStyle(
+                fontSize: AppType.caption,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+            trailing: current == theme.id
+                ? Icon(Icons.check, color: scheme.primary, size: 20)
+                : null,
+            onTap: () => Navigator.pop(ctx, theme.id),
+          );
       return SafeArea(
         child: ListView(
           shrinkWrap: true,
@@ -371,6 +489,34 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
               onTap: () => Navigator.pop(ctx, clearValue),
             ),
             const Divider(height: 1),
+            if (presets.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 12, bottom: 2),
+                child: Text(
+                  '预设',
+                  style: TextStyle(
+                    fontSize: AppType.caption,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              for (final theme in presets) tile(theme),
+            ],
+            if (users.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 14, bottom: 2),
+                child: Text(
+                  '我的主题',
+                  style: TextStyle(
+                    fontSize: AppType.caption,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              for (final theme in users) tile(theme),
+            ],
             if (themes.isEmpty)
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 20),
@@ -381,21 +527,7 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-              )
-            else
-              for (final theme in themes)
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(theme.name),
-                  subtitle: Text(
-                    '${theme.hasCss ? '有 CSS' : '无 CSS'}'
-                    '${theme.hasJs ? ' · 有 JS' : ''}',
-                  ),
-                  trailing: current == theme.id
-                      ? Icon(Icons.check, color: scheme.primary, size: 20)
-                      : null,
-                  onTap: () => Navigator.pop(ctx, theme.id),
-                ),
+              ),
           ],
         ),
       );

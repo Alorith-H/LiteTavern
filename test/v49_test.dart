@@ -51,6 +51,18 @@ void main() {
       expect(started.commit('你好').text, '嗯你好');
       expect(started.commit('你好').partial, isEmpty);
     });
+
+    test('只有真的没授权才提示权限；已授权失败走通用文案', () {
+      expect(
+        speechErrorMessage('need_permission', null),
+        '需要允许麦克风，才能语音输入',
+      );
+      expect(speechErrorMessage('speech', null), '语音输入失败');
+      expect(speechErrorMessage('speech', '系统识别失败'), '系统识别失败');
+      expect(speechErrorMessage('no_match', null), '没有听清，再说一次');
+      expect(speechErrorMessage('unavailable', null), '这台手机没有系统语音输入');
+      expect(speechErrorMessage(null, '未知错误'), '未知错误');
+    });
   });
 
   group('长期记忆', () {

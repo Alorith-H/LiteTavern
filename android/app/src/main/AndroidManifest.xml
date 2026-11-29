@@ -65,5 +65,9 @@
         <intent>
             <action android:name="android.speech.RecognitionService"/>
         </intent>
+        <!-- HyperOS/MIUI 兜底：用系统识别 UI 录音（v0.50.0 修复） -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH"/>
+        </intent>
     </queries>
 </manifest>

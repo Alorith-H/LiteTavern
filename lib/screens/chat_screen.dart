@@ -185,6 +185,16 @@ class _ChatScreenState extends State<ChatScreen> {
 
   final _inputCtrl = TextEditingController();
   final List<ChatImageRef> _pendingImages = [];
+
+  /// 浮动输入栏：实测高度，供列表底部留白 / HTML 插件 inset 使用。
+  final GlobalKey _floatingBarKey = GlobalKey();
+  double? _floatingBarHeight;
+
+  /// 尚未测到高度时的保守估计（不含底部安全区）。
+  static const double _floatingBarFallbackHeight = 78;
+
+  /// 浮动输入栏左右内缩；整排 [胶囊 | 8 | 发送] 都用它。
+  static const double _composerSideInset = 32;
   List<MemoryFact> _memories = const [];
   bool _listening = false;
   Dictation? _dictation;
@@ -328,11 +338,12 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ------------------------------------------------------------- 加载 --
 
-  /// 页面级插件的 CSS inset 变量：给插件避开顶栏 / 输入框用。
+  /// 页面级插件的 CSS inset 变量：给插件避开顶栏 / 浮动输入栏用。
   Map<String, String> _htmlCssVariables() {
     final padding = MediaQuery.maybeOf(context)?.padding ?? EdgeInsets.zero;
     final topBar = kToolbarHeight + padding.top;
-    final bottomInput = 64 + padding.bottom;
+    final bottomInput = _floatingBarHeight ??
+        (_floatingBarFallbackHeight + padding.bottom);
     return {
       '--lt-inset-top-bar': '${topBar.round()}px',
       '--lt-inset-bottom-input': '${bottomInput.round()}px',
@@ -3145,6 +3156,10 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// 顶部占用条的合计 token（带缓存；口径与 [_showContextUsage] 一致）。
+  ///
+  /// 顶部 2.5px 占用条已隐藏（明细仍从右上角菜单进入）；保留估算入口，
+  /// 不删除 token 估算逻辑。
+  // ignore: unused_element
   int? _ctxBarTokens() {
     if (!_canBuildPrompt) return null;
     final lastLen = _messages.isEmpty ? 0 : _messages.last.content.length;
@@ -3162,54 +3177,6 @@ class _ChatScreenState extends State<ChatScreen> {
     _ctxBarSummary = _summary;
     _ctxBarTotal = total;
     return total;
-  }
-
-  /// 输入框上方的上下文占用提示（v0.14.2）：细进度条 + 百分比。
-  /// 刻意做得不显眼（2.5px、低透明度、9.5px 小字），点按打开明细。
-  Widget _buildContextHint(ColorScheme scheme) {
-    final window = AppSettings.contextWindow;
-    if (window <= 0) return const SizedBox.shrink();
-    final total = _ctxBarTokens();
-    if (total == null || total <= 0) return const SizedBox.shrink();
-    final ratio = (total / window).clamp(0.0, 1.0);
-    final over = overContextBudget(total, window);
-    final color = over ? scheme.error : scheme.primary;
-    // 窗口很大（如 1M）时整数百分比会一直是 0%，这里低于 10% 保留一位小数
-    final rawPercent = total / window * 100;
-    final percentLabel = rawPercent < 10
-        ? rawPercent.toStringAsFixed(1)
-        : '${contextPercent(total, window)}';
-    return InkWell(
-      onTap: _showContextUsage,
-      borderRadius: BorderRadius.circular(4),
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 6),
-        child: Row(
-          children: [
-            Expanded(
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(2),
-                child: LinearProgressIndicator(
-                  value: ratio,
-                  minHeight: 2.5,
-                  color: color.withValues(alpha: over ? 0.9 : 0.5),
-                  backgroundColor:
-                      scheme.surfaceContainerHighest.withValues(alpha: 0.5),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '上下文 $percentLabel%',
-              style: TextStyle(
-                fontSize: 9.5,
-                color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   /// 上下文占用（v0.8.0）：明细拆分 + 占用条 + 合计/窗口百分比。
@@ -3509,7 +3476,12 @@ class _ChatScreenState extends State<ChatScreen> {
     final showHtmlOverlay = AppSettings.advancedRenderingEnabled &&
         (_chatMounts.isNotEmpty || hasThemeFrame);
     final media = MediaQuery.of(context);
-    final htmlBottomInset = 64.0 + media.padding.bottom;
+    // 浮动输入栏实测前用保守估计；测到后列表留白与插件 inset 一起更新。
+    final composerReserve = _floatingBarHeight ??
+        (_floatingBarFallbackHeight + media.padding.bottom);
+    final listBottomPadding = composerReserve + 12;
+    final htmlBottomInset = composerReserve;
+    _scheduleFloatingBarMeasure();
 
     return Scaffold(
       appBar: AppBar(
@@ -3581,58 +3553,52 @@ class _ChatScreenState extends State<ChatScreen> {
       body: Stack(
         fit: StackFit.expand,
         children: [
-          Column(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () => FocusScope.of(context).unfocus(),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScrollNotification,
-                    child: Builder(builder: (context) {
-                      final start = _messages.length > _visibleCount
-                          ? _messages.length - _visibleCount
-                          : 0;
-                      final headerCount = start > 0 ? 1 : 0;
-                      return ListView.builder(
-                        controller: _scrollCtrl,
-                        padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-                        itemCount: _messages.length - start + headerCount,
-                        itemBuilder: (context, raw) {
-                          if (headerCount == 1 && raw == 0) {
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Center(
-                                child: Text(
-                                  '上面还有 $start 条更早的消息 · 上滑加载',
-                                  style: TextStyle(
-                                    fontSize: AppType.caption,
-                                    color: scheme.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
-                          final i = start + raw - headerCount;
-                          final m = _messages[i];
-                          // 流式期间只有末条 AI 气泡随数据更新，不进缓存
-                          final streaming = _generating &&
-                              i == _messages.length - 1 &&
-                              m.role == 'assistant';
-                          if (streaming) return _buildMessage(scheme, m, i);
-                          final cached = _msgCache[m];
-                          if (cached != null) return cached;
-                          final w = _buildMessage(scheme, m, i);
-                          _msgCache[m] = w;
-                          return w;
-                        },
+          // 消息列表铺满 body，最后再按浮动输入栏实测高度留白。
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: NotificationListener<ScrollNotification>(
+              onNotification: _onScrollNotification,
+              child: Builder(builder: (context) {
+                final start = _messages.length > _visibleCount
+                    ? _messages.length - _visibleCount
+                    : 0;
+                final headerCount = start > 0 ? 1 : 0;
+                return ListView.builder(
+                  controller: _scrollCtrl,
+                  padding: EdgeInsets.fromLTRB(14, 12, 14, listBottomPadding),
+                  itemCount: _messages.length - start + headerCount,
+                  itemBuilder: (context, raw) {
+                    if (headerCount == 1 && raw == 0) {
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
+                        child: Center(
+                          child: Text(
+                            '上面还有 $start 条更早的消息 · 上滑加载',
+                            style: TextStyle(
+                              fontSize: AppType.caption,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
                       );
-                    }),
-                  ),
-                ),
-              ),
-              _buildInputBar(scheme),
-            ],
+                    }
+                    final i = start + raw - headerCount;
+                    final m = _messages[i];
+                    // 流式期间只有末条 AI 气泡随数据更新，不进缓存
+                    final streaming = _generating &&
+                        i == _messages.length - 1 &&
+                        m.role == 'assistant';
+                    if (streaming) return _buildMessage(scheme, m, i);
+                    final cached = _msgCache[m];
+                    if (cached != null) return cached;
+                    final w = _buildMessage(scheme, m, i);
+                    _msgCache[m] = w;
+                    return w;
+                  },
+                );
+              }),
+            ),
           ),
           if (showHtmlOverlay)
             ChatHtmlOverlay(
@@ -3643,9 +3609,34 @@ class _ChatScreenState extends State<ChatScreen> {
               backgroundColor: scheme.surface,
               bottomInset: htmlBottomInset,
             ),
+          // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _buildInputBar(scheme),
+          ),
         ],
       ),
     );
+  }
+
+  /// 浮动输入栏高度在 layout 后才可靠；测到变化时刷新列表留白 / 插件 inset。
+  void _scheduleFloatingBarMeasure() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final box = _floatingBarKey.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) return;
+      final measured = box.size.height;
+      if (!measured.isFinite || measured <= 0) return;
+      final old = _floatingBarHeight;
+      if (old != null && (old - measured).abs() < 0.5) return;
+      setState(() => _floatingBarHeight = measured);
+      // 插件文档里的 --lt-inset-bottom-input 也依赖实测值。
+      if (_chatMounts.isNotEmpty) {
+        _reloadAdvancedRendering();
+      }
+    });
   }
 
   /// 气泡正文：HTML（总开关开 + 确实像 HTML）→ 富文本 → 纯文本。
@@ -4682,14 +4673,19 @@ class _ChatScreenState extends State<ChatScreen> {
     final replies = AppSettings.quickReplies;
     // 显示快捷回复开关默认关；关闭时整排完全不渲染（不占位）
     final showQuick = AppSettings.showQuickReplies && replies.isNotEmpty;
+    // 浮动输入区：透明底，没有整宽 surface 条 / 顶部分割线；
+    // SafeArea 只包浮动条，保证 home indicator 与 IME 都不压输入框。
     return SafeArea(
+      key: _floatingBarKey,
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        decoration: BoxDecoration(
-          color: scheme.surface,
-          border: Border(top: BorderSide(color: scheme.outline)),
+        padding: const EdgeInsets.fromLTRB(
+          _composerSideInset,
+          8,
+          _composerSideInset,
+          10,
         ),
+        color: Colors.transparent,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -4733,8 +4729,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               const SizedBox(height: 8),
             ],
-            // 上下文占用提示（v0.14.2）：紧贴输入框上方，低调不抢注意力
-            _buildContextHint(scheme),
+            // 上下文占用条已隐藏；明细仍在右上角菜单「上下文占用」里。
             if (_searchNote != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
@@ -4824,9 +4819,9 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
-                  blurRadius: 10,
-                  offset: const Offset(0, 2),
+                  color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
+                  blurRadius: dark ? 16 : 12,
+                  offset: const Offset(0, 3),
                 ),
               ],
             ),
