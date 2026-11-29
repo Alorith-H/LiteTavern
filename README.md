@@ -1,13 +1,10 @@
 # 轻酒馆 LiteTavern
 
-> 简洁、克制的 AI 角色扮演聊天 App。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。
+> 简洁、克制的 Android AI 角色扮演客户端。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。当前版本 **v0.49.0**。
 
-[![Release](https://img.shields.io/github/v/release/Alorith-H/LiteTavern?sort=semver&label=Release)](https://alorith-h.github.io/LiteTavern/
-
-下载页：https://github.com/Alorith-H/LiteTavern/releases)
-[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3ddc84)](https://alorith-h.github.io/LiteTavern/
-
-下载页：https://github.com/Alorith-H/LiteTavern/releases)
+[![Release](https://img.shields.io/github/v/release/Alorith-H/LiteTavern?sort=semver&label=Release)](https://github.com/Alorith-H/LiteTavern/releases)
+[![Site](https://img.shields.io/badge/site-alorith--h.github.io-111111)](https://alorith-h.github.io/LiteTavern/)
+[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3ddc84)](https://alorith-h.github.io/LiteTavern/)
 [![Flutter](https://img.shields.io/badge/Flutter-3.x-02569b?logo=flutter&logoColor=white)](https://flutter.dev)
 [![Tests](https://img.shields.io/badge/tests-713%20passed-brightgreen)](#开发)
 [![License](https://img.shields.io/github/license/Alorith-H/LiteTavern)](LICENSE)
@@ -16,7 +13,17 @@
 
 ## 简介
 
-轻酒馆（LiteTavern）是一个 Android 端的 AI 角色扮演客户端：不内嵌模型，你填入自己的 API 地址与密钥后即可开始。界面走深色极简风，把注意力留给对话本身；功能上对齐 SillyTavern 的核心玩法，并补齐了后台生成、上下文管理、角色卡市场等日常会用到的细节。
+轻酒馆（LiteTavern）是一个 Android 端的 AI 角色扮演客户端：不内嵌模型，填入自己的 API 地址与密钥即可开始。界面走深色极简风，对话、角色和设置都留在这台手机上。
+
+v0.49.0 在酒馆核心玩法之外，补上这些日常会用到的能力：
+
+- **加密备份与恢复前快照。** 导出可以设密码；不设密码时仍是普通 zip，旧的未加密备份也能恢复。每次恢复前会在本机留一份快照，用来撤销。
+- **消息回收站。** 删除一条、删除这条及以后、清空对话、删除整段聊天，都可以还原。
+- **按模型拆开的聊天统计，以及自动更新忽略某一个版本。**
+- **语音输入。** 用手机系统语音识别，不需要另一把语音 Key。没有语音朗读。
+- **长期记忆。** 事实跟角色（或群）走，可以查看和修改；早期摘要仍然只压缩当前这段对话。
+- **可选联网搜索。** 在设置里填写博查、Tavily 或自定义接口。支持工具调用的模型可以请求搜索，由应用去查，模型自己不会打开网页。
+- **相册发图。** JPEG、PNG、GIF、WebP。deepseek-flash 能看到图并只回文字；当前的 GLM / Kimi / MiMo 文字预设默认只显示、不发送。没有图像生成。
 
 ## 功能
 
@@ -37,6 +44,7 @@
 - **提示词构建**：系统提示、{{char}} / {{user}} 宏、深度提示、示例对话按配置拼装。
 - **上下文管理**：历史条数与 token 预算裁剪、超长自动摘要、真实/估算 token 记账。
 - **上下文占用**：输入框上方一行细线提示当前占用百分比，点开可看系统/世界书/摘要/历史的分项。
+- **聊天统计**：条数、token、缓存命中和预计花费，并按模型拆开。
 
 ### 生成参数
 - **预设系统**：多套生成预设，激活的预设对**所有**出网请求（聊天、摘要、建卡）统一生效。
@@ -63,9 +71,7 @@
 
 ## 下载
 
-到 [Releases](https://alorith-h.github.io/LiteTavern/
-
-下载页：https://github.com/Alorith-H/LiteTavern/releases) 下载最新的 `app-release.apk` 直接安装。
+官网：[alorith-h.github.io/LiteTavern](https://alorith-h.github.io/LiteTavern/)。安装包在 [Releases](https://github.com/Alorith-H/LiteTavern/releases) 下载最新的 `app-release.apk`。
 
 - 系统要求：Android 7.0（API 24）及以上。
 - 若提示「未知来源」，在系统设置中允许安装即可。
@@ -126,6 +132,7 @@ test/                         单元 + Widget 测试（52 个文件，713 例）
 - 角色卡市场数据来自 Chub.ai，卡片与图片版权归原作者所有。
 - 加密备份的密码只存在你自己那边，忘记了无法找回。本机的恢复前快照不加密，也不会被分享出去。
 - 回收站保留约 30 天。删除角色或整个群聊仍然是直接删除。
+- 没有语音朗读，也没有图像生成。deepseek-flash 只能看图、只回文字。
 
 ## 致谢
 
