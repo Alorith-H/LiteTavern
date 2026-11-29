@@ -53,7 +53,7 @@ subprojects {
             }
 
         val cls = androidExt.javaClass
-        val currentApi: Int = run {
+        var currentApi: Int = run {
             val g = cls.methods.firstOrNull { it.name == "getCompileSdk" && it.parameterCount == 0 }
             val v = g?.invoke(androidExt) as? Int
             if (v != null) return@run v
@@ -61,6 +61,52 @@ subprojects {
             val s = g2?.invoke(androidExt) as? String
             s?.filter { ch -> ch.isDigit() }?.toIntOrNull()
         } ?: return@afterEvaluate
+
+        fun setCompileSdk(api: Int) {
+            val setter = cls.methods.firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
+            if (setter != null) {
+                setter.invoke(androidExt, api)
+            } else {
+                val m2 = cls.methods.firstOrNull {
+                    it.name == "compileSdkVersion" && it.parameterCount == 1 &&
+                        it.parameterTypes[0] == Integer.TYPE
+                }
+                if (m2 != null) {
+                    m2.invoke(androidExt, api)
+                } else {
+                    val m3 = cls.methods.firstOrNull {
+                        it.name == "compileSdkVersion" && it.parameterCount == 2
+                    }
+                    m3?.invoke(androidExt, api, null)
+                }
+            }
+        }
+
+        val flutterCompileSdk: Int? = run {
+            val ext = rootProject.project(":app").extensions.findByName("flutter")
+                ?: return@run null
+            val g = ext.javaClass.methods.firstOrNull {
+                it.name == "getCompileSdkVersion" && it.parameterCount == 0
+            }
+            when (val v = g?.invoke(ext)) {
+                is Int -> v
+                is String -> v.filter { ch -> ch.isDigit() }.toIntOrNull()
+                else -> null
+            }
+        }
+
+        // GitHub 上的平台是完整的，file_picker 仍停在 compileSdk 34，
+        // 而 flutter_plugin_android_lifecycle 要求至少 36，checkReleaseAarMetadata 会失败。
+        // 插件库 compileSdk 低于 :app 的 flutter.compileSdkVersion 时，对齐到它。
+        if (flutterCompileSdk != null && currentApi < flutterCompileSdk) {
+            val from = currentApi
+            setCompileSdk(flutterCompileSdk)
+            currentApi = flutterCompileSdk
+            logger.lifecycle(
+                "LiteTavern: project '$name' requested compileSdk $from, " +
+                    "below app flutter.compileSdkVersion $flutterCompileSdk; raised to $flutterCompileSdk"
+            )
+        }
 
         if (platformHealthy(currentApi)) return@afterEvaluate
 
@@ -75,18 +121,6 @@ subprojects {
 
         // 优先对齐 :app 的 flutter.compileSdkVersion：其它 Flutter 插件用的就是它，
         // 且 AGP 要求依赖方 compileSdk 不低于被依赖库。
-        val flutterCompileSdk: Int? = run {
-            val ext = rootProject.project(":app").extensions.findByName("flutter")
-                ?: return@run null
-            val g = ext.javaClass.methods.firstOrNull {
-                it.name == "getCompileSdkVersion" && it.parameterCount == 0
-            }
-            when (val v = g?.invoke(ext)) {
-                is Int -> v
-                is String -> v.filter { ch -> ch.isDigit() }.toIntOrNull()
-                else -> null
-            }
-        }
         val targetApi = when {
             flutterCompileSdk != null && platformHealthy(flutterCompileSdk) ->
                 flutterCompileSdk
@@ -94,24 +128,7 @@ subprojects {
                 healthyApis.filter { it >= currentApi }.maxOrNull() ?: healthyApis.max()
         }
 
-        // 兼容新旧 DSL 的 compileSdk 设置
-        val setter = cls.methods.firstOrNull { it.name == "setCompileSdk" && it.parameterCount == 1 }
-        if (setter != null) {
-            setter.invoke(androidExt, targetApi)
-        } else {
-            val m2 = cls.methods.firstOrNull {
-                it.name == "compileSdkVersion" && it.parameterCount == 1 &&
-                    it.parameterTypes[0] == Integer.TYPE
-            }
-            if (m2 != null) {
-                m2.invoke(androidExt, targetApi)
-            } else {
-                val m3 = cls.methods.firstOrNull {
-                    it.name == "compileSdkVersion" && it.parameterCount == 2
-                }
-                m3?.invoke(androidExt, targetApi, null)
-            }
-        }
+        setCompileSdk(targetApi)
         logger.lifecycle(
             "LiteTavern: project '$name' requested compileSdk $currentApi " +
                 "(platform incomplete), remapped to $targetApi"
