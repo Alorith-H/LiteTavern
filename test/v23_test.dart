@@ -307,7 +307,7 @@ void main() {
       expect(find.text('重试'), findsOneWidget);
     });
 
-    testWidgets('点「稍后」记住跳过的版本', (tester) async {
+    testWidgets('点「稍后」不记住版本，点「忽略此版本」才记住', (tester) async {
       await tester.pumpWidget(host(UpdateDialog(
         service: _FakeUpdateService(info: _info()),
         installer: ApkInstaller(),
@@ -316,7 +316,14 @@ void main() {
       )));
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      expect(find.text('忽略此版本'), findsOneWidget);
       await tester.tap(find.text('稍后'));
+      await tester.pumpAndSettle();
+      expect(AppSettings.skippedUpdateVersion, '');
+
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('忽略此版本'));
       await tester.pumpAndSettle();
       expect(AppSettings.skippedUpdateVersion, '0.23.0');
     });

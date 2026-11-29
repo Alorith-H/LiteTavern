@@ -30,11 +30,15 @@ class ConversationData {
 class Storage {
   static late Directory _docs;
 
+  /// 文档目录是否已经就绪。备份弹层在测试里可能还没初始化存储。
+  static bool isReady = false;
+
   static Future<void> init() async {
     _docs = await getApplicationDocumentsDirectory();
     for (final dir in ['characters', 'conversations', 'worldbooks', 'groups']) {
       await Directory('${_docs.path}/$dir').create(recursive: true);
     }
+    isReady = true;
   }
 
   /// 测试用：跳过 path_provider，直接指定文档根目录。
@@ -42,6 +46,7 @@ class Storage {
   static void initForTest(Directory docs) {
     _docs = docs;
     _convMem.clear();
+    isReady = true;
   }
 
   /// 文档根目录（整库备份用）。
@@ -1364,7 +1369,8 @@ class AppSettings {
   static set updateCustomMirror(String v) =>
       _sp.setString(_kUpdateCustomMirror, v.trim());
   static const _kUpdateCustomMirror = 'update_custom_mirror';
-  /// 用户点了「稍后」的版本号：同版本不再自动弹出提醒。
+  /// 用户点了「忽略此版本」的版本号：自动检查不再提醒这一个版本。
+  /// 更新的版本仍会提醒；手动检查不受影响。空 = 没有忽略。
   static String get skippedUpdateVersion =>
       _sp.getString(_kSkippedUpdateVersion) ?? '';
   static set skippedUpdateVersion(String v) => v.trim().isEmpty
@@ -1703,6 +1709,44 @@ class AppSettings {
   /// 长对话自动摘要开关，默认开。
   static bool get autoSummarize => _sp.getBool(_kAutoSummarize) ?? true;
   static set autoSummarize(bool v) => _sp.setBool(_kAutoSummarize, v);
+
+  /// 摘要时顺手抽出长期记忆（v0.49.0）。默认开，会多一次模型调用。
+  static bool get autoLongMemory => _sp.getBool(_kAutoLongMemory) ?? true;
+  static set autoLongMemory(bool v) => _sp.setBool(_kAutoLongMemory, v);
+  static const _kAutoLongMemory = 'auto_long_memory';
+
+  /// 图片怎么发给模型：auto / on / off。
+  static String get imageInputModeName =>
+      _sp.getString(_kImageInputMode) ?? 'auto';
+  static set imageInputModeName(String v) =>
+      _sp.setString(_kImageInputMode, v.trim().isEmpty ? 'auto' : v.trim());
+  static const _kImageInputMode = 'image_input_mode';
+
+  /// 联网搜索（v0.49.0）。默认关。模型不会自己上网，打开后才会挂工具。
+  static bool get webSearchEnabled => _sp.getBool(_kWebSearchEnabled) ?? false;
+  static set webSearchEnabled(bool v) => _sp.setBool(_kWebSearchEnabled, v);
+  static const _kWebSearchEnabled = 'web_search_enabled';
+
+  /// bocha / tavily / custom。
+  static String get webSearchProviderName =>
+      _sp.getString(_kWebSearchProvider) ?? 'bocha';
+  static set webSearchProviderName(String v) =>
+      _sp.setString(_kWebSearchProvider, v.trim().isEmpty ? 'bocha' : v.trim());
+  static const _kWebSearchProvider = 'web_search_provider';
+
+  static String get webSearchApiKey => _sp.getString(_kWebSearchKey) ?? '';
+  static set webSearchApiKey(String v) => v.trim().isEmpty
+      ? _sp.remove(_kWebSearchKey)
+      : _sp.setString(_kWebSearchKey, v.trim());
+  static const _kWebSearchKey = 'web_search_api_key';
+
+  /// 留空则用所选来源的默认地址。
+  static String get webSearchEndpoint =>
+      _sp.getString(_kWebSearchEndpoint) ?? '';
+  static set webSearchEndpoint(String v) => v.trim().isEmpty
+      ? _sp.remove(_kWebSearchEndpoint)
+      : _sp.setString(_kWebSearchEndpoint, v.trim());
+  static const _kWebSearchEndpoint = 'web_search_endpoint';
 
   static bool get apiConfigured =>
       baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;

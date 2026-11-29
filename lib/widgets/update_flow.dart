@@ -51,7 +51,12 @@ Future<void> maybeAutoCheckUpdates(
     return; // 静默失败
   }
   if (info == null || !context.mounted) return;
-  if (AppSettings.skippedUpdateVersion == info.version) return;
+  if (!shouldAutoPromptUpdate(
+    latest: info.version,
+    ignored: AppSettings.skippedUpdateVersion,
+  )) {
+    return;
+  }
 
   final installed = await showDialog<bool>(
     context: context,
@@ -255,7 +260,13 @@ class _UpdateDialogState extends State<UpdateDialog> {
     }
   }
 
+  /// 先关掉。24 小时内自动检查不会再来；这一版之后的新版本仍会提醒。
   void _later() {
+    Navigator.of(context).pop(false);
+  }
+
+  /// 记住这一个版本，自动检查不再为它弹窗。手动「检查更新」仍能看到。
+  void _ignore() {
     final info = _info;
     if (info != null) AppSettings.skippedUpdateVersion = info.version;
     Navigator.of(context).pop(false);
@@ -345,6 +356,11 @@ class _UpdateDialogState extends State<UpdateDialog> {
                 : '这个版本没有附带 APK，去 Release 页面查看。',
             style: caption,
           ),
+          const SizedBox(height: 8),
+          Text(
+            '「稍后」下次还会提醒这一版；「忽略此版本」则自动检查不再弹出它，再往上的新版本仍会提醒。',
+            style: caption,
+          ),
           if (_notice != null) ...[
             const SizedBox(height: 10),
             Text(_notice!, style: TextStyle(fontSize: AppType.caption, color: scheme.onSurfaceVariant)),
@@ -412,6 +428,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         ];
       case _UpdatePhase.available:
         return [
+          TextButton(onPressed: _ignore, child: const Text('忽略此版本')),
           TextButton(onPressed: _later, child: const Text('稍后')),
           if (!_info!.hasApk)
             FilledButton(

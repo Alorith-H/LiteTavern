@@ -9,7 +9,9 @@ import '../app_info.dart';
 import '../main.dart';
 import '../models/world_info.dart';
 import '../services/api_presets.dart';
+import '../services/chat_images.dart';
 import '../services/chat_layout.dart';
+import '../services/web_search.dart';
 import '../services/external_links.dart';
 import '../services/storage.dart';
 import '../services/tap_unlock.dart';
@@ -713,6 +715,129 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   // -------------------------------------------- 聊天与上下文（二级） --
 
+  String _imageModeLabel() =>
+      switch (imageInputModeFromName(AppSettings.imageInputModeName)) {
+        ImageInputMode.auto => '自动：deepseek-flash 会看图，文字模型只显示',
+        ImageInputMode.on => '总是放进请求',
+        ImageInputMode.off => '只在对话里显示，不发给模型',
+      };
+
+  Future<void> _pickImageMode() async {
+    final current = imageInputModeFromName(AppSettings.imageInputModeName);
+    final picked = await showDialog<ImageInputMode>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('图片发给模型'),
+        children: [
+          for (final mode in ImageInputMode.values)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, mode),
+              child: Text(
+                switch (mode) {
+                  ImageInputMode.auto => '自动（推荐）',
+                  ImageInputMode.on => '总是发送图片',
+                  ImageInputMode.off => '从不发送图片',
+                },
+                style: TextStyle(
+                  fontWeight: mode == current ? FontWeight.w700 : FontWeight.w400,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    AppSettings.imageInputModeName = picked.name;
+    setState(() {});
+  }
+
+  String _searchSummary() {
+    if (!AppSettings.webSearchEnabled) return '关闭。模型不会自己上网';
+    final provider = switch (searchProviderFromName(AppSettings.webSearchProviderName)) {
+      SearchProvider.bocha => '博查',
+      SearchProvider.tavily => 'Tavily',
+      SearchProvider.custom => '自定义接口',
+    };
+    final key = AppSettings.webSearchApiKey.isEmpty ? '还没填 Key' : '已填 Key';
+    return '$provider · $key';
+  }
+
+  Future<void> _editSearch() async {
+    var enabled = AppSettings.webSearchEnabled;
+    var provider = searchProviderFromName(AppSettings.webSearchProviderName);
+    final keyCtrl = TextEditingController(text: AppSettings.webSearchApiKey);
+    final endpointCtrl = TextEditingController(text: AppSettings.webSearchEndpoint);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('联网搜索'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text(
+                  '模型不会自己打开网页。打开后，支持工具调用的模型（例如 deepseek-flash）可以请求搜索，再由这里去查。',
+                  style: TextStyle(fontSize: 13, height: 1.4),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('启用'),
+                  value: enabled,
+                  onChanged: (v) => setLocal(() => enabled = v),
+                ),
+                DropdownButton<SearchProvider>(
+                  isExpanded: true,
+                  value: provider,
+                  items: const [
+                    DropdownMenuItem(value: SearchProvider.bocha, child: Text('博查')),
+                    DropdownMenuItem(value: SearchProvider.tavily, child: Text('Tavily')),
+                    DropdownMenuItem(value: SearchProvider.custom, child: Text('自定义接口')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setLocal(() => provider = v);
+                  },
+                ),
+                TextField(
+                  controller: keyCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'API Key'),
+                ),
+                TextField(
+                  controller: endpointCtrl,
+                  decoration: const InputDecoration(
+                    labelText: '接口地址（可留空）',
+                    helperText: '留空用该来源的默认地址。自定义时必填',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      AppSettings.webSearchEnabled = enabled;
+      AppSettings.webSearchProviderName = provider.name;
+      AppSettings.webSearchApiKey = keyCtrl.text;
+      AppSettings.webSearchEndpoint = endpointCtrl.text;
+      setState(() {});
+    }
+    keyCtrl.dispose();
+    endpointCtrl.dispose();
+  }
+
   List<Widget> _chatChildren(ColorScheme scheme) {
     return [
       const SectionHeader('聊天与上下文'),
@@ -840,6 +965,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
           setState(() => _autoSummarize = v);
           AppSettings.autoSummarize = v;
         },
+      ),
+      const Divider(height: 1),
+      _switchRow(
+        title: '摘要时记下长期记忆',
+        subtitle: '事实写在角色（或群）目录里，换一段聊天也还在。会多一次模型调用',
+        value: AppSettings.autoLongMemory,
+        onChanged: (v) {
+          AppSettings.autoLongMemory = v;
+          setState(() {});
+        },
+      ),
+      const Divider(height: 1),
+      _actionRow(
+        title: '图片发给模型',
+        subtitle: _imageModeLabel(),
+        trailing: _chevron(scheme),
+        onTap: _pickImageMode,
+      ),
+      const Divider(height: 1),
+      _actionRow(
+        title: '联网搜索',
+        subtitle: _searchSummary(),
+        trailing: _chevron(scheme),
+        onTap: _editSearch,
       ),
       const Divider(height: 1),
       _actionRow(
@@ -1368,18 +1517,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: '检查更新',
         subtitle: '当前 v$kAppVersion · 有新版本时直接下载安装',
         trailing: _chevron(scheme),
-        onTap: () => checkUpdatesManually(context),
+        onTap: () async {
+          await checkUpdatesManually(context);
+          if (mounted) setState(() {});
+        },
       ),
       const Divider(height: 1),
       _switchRow(
         title: '启动时自动检查更新',
-        subtitle: '一天最多查一次，只有新版本才会提醒',
+        subtitle: '一天最多查一次。可以在更新弹窗里忽略某一个版本',
         value: _autoCheckUpdates,
         onChanged: (v) {
           setState(() => _autoCheckUpdates = v);
           AppSettings.autoCheckUpdates = v;
         },
       ),
+      if (AppSettings.skippedUpdateVersion.isNotEmpty) ...[
+        const Divider(height: 1),
+        _actionRow(
+          title: '已忽略版本 v${AppSettings.skippedUpdateVersion}',
+          subtitle: '自动检查不再提醒这个版本，手动检查仍会看到',
+          trailing: Text(
+            '取消忽略',
+            style: TextStyle(
+              color: scheme.primary,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          onTap: () {
+            AppSettings.skippedUpdateVersion = '';
+            setState(() {});
+          },
+        ),
+      ],
       const Divider(height: 1),
       _actionRow(
         title: '更新下载源',

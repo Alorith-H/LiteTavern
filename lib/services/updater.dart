@@ -88,6 +88,19 @@ List<int> _versionNumbers(String raw) {
   return numbers;
 }
 
+/// 自动检查要不要为 [latest] 弹窗。
+///
+/// [ignored] 是用户在更新弹窗里点过「忽略此版本」的版本号，只跳过完全相同的那一版。
+/// 手动检查不走这里。空的忽略列表表示都提醒。
+bool shouldAutoPromptUpdate({
+  required String latest,
+  required String ignored,
+}) {
+  final skip = normalizeVersion(ignored);
+  if (skip.isEmpty) return true;
+  return normalizeVersion(latest) != skip;
+}
+
 /// 比较两个版本号：a > b 返回正数，相等返回 0，a < b 返回负数。
 ///
 /// 只比较数字段（`0.23.0-beta` 等同 `0.23.0`），避免发布 tag 带后缀时判断混乱。

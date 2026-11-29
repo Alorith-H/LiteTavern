@@ -4,7 +4,7 @@
 > 然后逐个实现，每个功能都要有测试与回归验证，避免出现 bug。
 >
 > 本文件是工作的唯一清单：每完成一项就把状态从「未实现 / 部分」改成「已实现」，
-> 并补上证据（文件:行号、测试名）。当前基线：v0.24.0（2026-11-27）。
+> 并补上证据（文件:行号、测试名）。当前基线：v0.48.0（2026-11-29）。v0.25.0 之后的能力见下方表格与变更记录，早期清单里未划掉的条目以表格状态为准。
 
 ## 0. 状态图例
 
@@ -20,13 +20,14 @@
 | 对话 | 多候选建议回复（3 风格）、替我说一句 | ✅ | `lib/services/reply_suggestions.dart`、`test/v12_test.dart` |
 | 对话 | 变体横滑切换、消息编辑、复制、书签 | ✅ | `chat_screen.dart` `_switchVariant/_editMessage/_toggleBookmark` |
 | 对话 | **删除单条 / 删除这条及以后 / 对模型隐藏** | ✅ v0.24.0 | `lib/services/chat_transcript.dart`、`test/v24_test.dart`（18 例） |
+| 对话 | **删除进回收站（单条 / 及以后 / 清空 / 整段聊天）** | ✅ v0.48.0 | `lib/services/message_trash.dart`、`lib/widgets/message_trash_sheet.dart`、`test/v48_test.dart` |
 | 对话 | **对话内搜索并跳转** | ✅ v0.24.0 | `lib/widgets/chat_search_sheet.dart`、`test/v24_test.dart` |
 | 对话 | 分支（快照式）、聊天列表（多聊天/重命名/删除） | ✅ | `lib/services/chat_index.dart`、`test/v18_test.dart` |
 | 对话 | **分支树可视化页** | ✅ | v0.25.0：`lib/screens/chat_tree_screen.dart` + `ChatIndex.tree`，菜单「分支树」进入 |
 | 对话 | 对话内长按菜单滚动不溢出 | ✅ v0.18.1 | `_showMenu` 限高 + 滚动 |
 | 对话 | 自动摘要（静默后台）+ 手动总结 | ✅ | `lib/services/summarize.dart`、`test/v15_test.dart` |
 | 对话 | 上下文占用条 + 明细 + 阈值压缩 | ✅ | `chat_screen.dart` `_showContextUsage/_compressIfNeeded` |
-| 对话 | 聊天统计（消息数、token、命中率） | ✅ | `chat_screen.dart` `_showChatStats` |
+| 对话 | 聊天统计（消息数、token、命中率、**按模型拆分**） | ✅ v0.48.0 | `chat_index_cache.dart` `ModelUsageStat`、`chat_screen.dart` `_showChatStats`、`test/v48_test.dart` |
 | 对话 | **缓存命中 / 费用估算统计** | ✅ v0.35.0 | `lib/services/usage_cost.dart`、`chat_screen.dart` `_showChatStats`、`settings_screen.dart` 用量与费用 |
 | 对话 | 消息时间戳开关、字号 | ✅ | `settings_screen.dart` |
 | 对话 | 群聊（多角色轮转、@指定、开场） | ✅ | `chat_screen.dart` `_runGroupRound` |
@@ -54,11 +55,13 @@
 | 导出 | **长图 / EPUB / 故事书排版** | ✅ | v0.25.0：`chat_image_export.dart`（Canvas 长图）、`chat_epub_export.dart`（EPUB3） |
 | 数据 | **整库备份与恢复（zip：卡/聊天/世界书/预设）** | ✅ | `lib/services/backup_service.dart` + `lib/widgets/backup_sheet.dart`；路径越界校验、恢复前确认（v0.26.0） |
 | 数据 | **恢复时可选内容（角色卡 / 聊天 / 世界书 / 群聊 / 设置）** | ✅ v0.38.0 | `backup_service.dart` `BackupRestoreOptions` + `backup_sheet.dart` `RestoreScopeDialog` |
+| 数据 | **备份可选密码；旧的未加密包仍可恢复** | ✅ v0.48.0 | `lib/services/backup_crypto.dart`（PBKDF2-HMAC-SHA256 + AES-GCM）、`test/v48_test.dart` |
+| 数据 | **恢复前自动快照，可撤销一次恢复** | ✅ v0.48.0 | `BackupService.snapshotCurrent`，快照在 `snapshots/`，不打进下次备份 |
 | 数据 | 删除角色/群聊时的级联清理 | ✅ | `home_screen.dart` |
 | 设置 | 两级菜单、6 分组、状态摘要 | ✅ | `settings_screen.dart`、`test/v21` |
 | 设置 | 主题色/亮度/字号/时间戳/快捷回复 | ✅ | `settings_screen.dart` |
 | 对话 | **对话排版（气泡 / 小说）** | ✅ v0.37.0 | `lib/services/chat_layout.dart`、`chat_screen.dart` _buildMessage |
-| 设置 | 应用内自动更新（检查/下载/系统安装/静默检查） | ✅ v0.23.0 | `updater.dart`、`update_flow.dart`、`test/v23_test.dart` |
+| 设置 | 应用内自动更新（检查/下载/系统安装/静默检查、**忽略某一个版本**） | ✅ v0.48.0 | `shouldAutoPromptUpdate`、更新弹窗「忽略此版本」、设置里可取消忽略；`test/v23_test.dart`、`test/v48_test.dart` |
 | 引导 | 6 步零基础引导（拿 Key/配模型/选辅助/导入/完成） | ✅ | `onboarding_screen.dart`、`test/onboarding_screen_test.dart` |
 | 模型 | 任意 OpenAI 兼容、多配置、获取模型列表、按模型自动上下文 | ✅ | `api_config_screen.dart`、`api_client.dart`、`test/v20_test.dart` |
 | 高级 | **TTS 朗读 / 语音输入** | ❌ | 依赖系统或云服务，暂缓 |
@@ -123,7 +126,7 @@
 ## 4. 已知边界（实现时要留意的）
 
 - 消息「对模型隐藏」只影响 prompt，导出与搜索仍包含；跨设备复制聊天文件后仍生效（字段在 JSON 里）。
-- 删除不可恢复，不做软删回收站（除非以后加备份）。
+- 删除消息、清空对话、删除整段聊天会先进回收站（30 天 / 每段最多 30 批），彻底删除后才不可恢复。删除角色或群聊本身仍然直接删掉。
 - GitHub API 限流 60 次/小时（自动更新每天最多一次，问题不大）。
 - 真机点按坐标与 uiautomator bounds 有偏移，验证时以截图为准。
 
@@ -169,3 +172,21 @@
   - 新增 `_modelSummary()`（配置名 · 模型 · t/p）；`_appearanceSummary()` 补排版名（如「小说排版 · 跟随系统 …」）。
 - 测试：`test/v40_test.dart` 改 5 例（含返回箭头回一级、点空白回一级、系统返回先回一级）；
   `test/v21_test.dart` / `test/v37_test.dart` / `test/v39_test.dart` 同步新分组；全量 **559 全过**。
+
+## 8. 本轮变更记录（v0.49.0）
+
+- 语音输入：Android 系统 `SpeechRecognizer`（`SpeechBridge.kt`），不另备语音 Key。听写拼接在 `joinDictation`。
+- 长期记忆：`lib/services/long_memory.dart`，单聊写 `characters/<id>/memory.json`，群聊写 `groups/<id>/memory.json`。和早期摘要分开，摘要仍只压当前这段。聊天菜单可查看和修改。
+- 联网搜索：`lib/services/web_search.dart`。设置里配博查 / Tavily / 自定义接口。只给支持工具调用的请求挂 `web_search`，由应用去查，不假装模型自己能上网。
+- 相册图片：JPEG / PNG / GIF / WebP，存在 `conversations/images/`。`deepseek-flash` 等按 `image_url` data URL 发送；GLM / Kimi / MiMo 文字预设默认不发送图片。不做图像生成。
+- 测试：`test/v49_test.dart`。
+
+## 9. 本轮变更记录（v0.48.0）
+
+- 备份可选密码：`lib/services/backup_crypto.dart`（PBKDF2-HMAC-SHA256 + AES-GCM，文件头 `LTB1`）。不设密码仍是旧 zip；`openBackup` 对旧包忽略密码。
+- 恢复前自动快照：`BackupService.snapshotCurrent`，写在 `snapshots/`，最多 8 份，不打进下一次备份。快照失败则取消恢复。
+- 消息回收站：`lib/services/message_trash.dart` + `lib/widgets/message_trash_sheet.dart`。单条 / 及以后 / 清空 / 删除整段聊天都可还原。删除角色或群聊本身不进回收站。
+- 聊天统计按模型拆分：`ModelUsageStat`，对话框里列每个模型的回复数和 token。
+- 自动更新可忽略某一个版本：「稍后」不再写入忽略；设置里可以取消忽略。
+- 测试：`test/v48_test.dart` 13 例，`test/v23_test.dart` 同步按钮行为；全量 **702 全过**。
+- 未做：其余底部弹层改 `sheet_menu`、设置首页改二级菜单、拆分 `chat_screen.dart` 的生成流程。

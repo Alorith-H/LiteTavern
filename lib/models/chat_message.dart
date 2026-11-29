@@ -1,3 +1,5 @@
+import 'chat_image.dart';
+
 /// 单个变体的 token 消耗（供"token 小字跟随当前变体"显示）。
 class VariantUsage {
   /// 该变体生成时的输入 tokens（provider usage 或本地估算）
@@ -80,6 +82,9 @@ class ChatMessage {
   /// 旧数据无此字段 → false。
   final bool hidden;
 
+  /// 用户从相册附上的图片（v0.49.0）。只存相对路径，字节在文件里。
+  final List<ChatImageRef> images;
+
   const ChatMessage({
     required this.role,
     required this.content,
@@ -96,6 +101,7 @@ class ChatMessage {
     this.senderName,
     this.model,
     this.hidden = false,
+    this.images = const [],
   });
 
   /// 当前变体的 token 消耗（旧数据回退到消息级字段）。
@@ -159,6 +165,7 @@ class ChatMessage {
       senderName: json['senderName'] as String?,
       model: json['model'] as String?,
       hidden: json['hidden'] == true,
+      images: ChatImageRef.listFromJson(json['images']),
     );
   }
 
@@ -180,6 +187,8 @@ class ChatMessage {
       if (variantUsage.isNotEmpty)
         'variantUsage': [for (final u in variantUsage) u.toJson()],
       if (hidden) 'hidden': true,
+      if (images.isNotEmpty)
+        'images': [for (final image in images) image.toJson()],
     };
   }
 
@@ -195,6 +204,7 @@ class ChatMessage {
     int? cachedPromptTokens,
     String? model,
     bool? hidden,
+    List<ChatImageRef>? images,
   }) {
     var v = variants != null ? List<String>.of(variants) : this.variants;
     var idx = variantIndex ?? this.variantIndex;
@@ -240,6 +250,7 @@ class ChatMessage {
       senderName: senderName,
       model: model ?? this.model,
       hidden: hidden ?? this.hidden,
+      images: images ?? this.images,
     );
   }
 }
