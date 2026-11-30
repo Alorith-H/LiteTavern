@@ -16,6 +16,7 @@ import java.io.File
  */
 class MainActivity : FlutterActivity() {
     private val installerChannel = "litetavern/installer"
+    private val appInfoChannel = "litetavern/app_info"
     private val speech = SpeechBridge(this)
     private val htmlBubbleCapture = HtmlBubbleCaptureBridge(this)
 
@@ -79,6 +80,24 @@ class MainActivity : FlutterActivity() {
                             result.success(true)
                         } catch (e: Exception) {
                             result.error("install_failed", e.message ?: "无法打开系统安装界面", null)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        // 读安装包里 stamp 的 versionName：dev 包是 0.50.0.8 这类四段号，
+        // 关于页和检查更新都以此为准，不在 Dart 侧再写死一份。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, appInfoChannel)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "getVersionName" -> {
+                        try {
+                            val versionName = packageManager
+                                .getPackageInfo(packageName, 0)
+                                .versionName
+                            result.success(versionName ?: "")
+                        } catch (e: Exception) {
+                            result.error("version_failed", e.message, null)
                         }
                     }
                     else -> result.notImplemented()

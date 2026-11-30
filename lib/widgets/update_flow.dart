@@ -313,7 +313,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         ];
       case _UpdatePhase.upToDate:
         return [
-          Text('当前 v$kAppVersion 已经是最新版本。', style: body),
+          Text('当前 v$kInstalledVersion 已经是最新版本。', style: body),
           const SizedBox(height: 8),
           Text('有新版本时这里会提示，也可以随时回来手动检查。', style: caption),
         ];
@@ -330,7 +330,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
           Row(
             children: [
               Expanded(
-                child: Text('当前 v$kAppVersion → 新版 v${info.version}', style: body),
+                child: Text('当前 v$kInstalledVersion → 新版 v${info.version}', style: body),
               ),
               if (info.apkSize > 0) Text(info.apkSizeLabel, style: caption),
             ],

@@ -518,7 +518,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _actionRow(
             leading: Icons.help_outline,
             title: '帮助与关于',
-            subtitle: '版本 v$kAppVersion · 重看新手引导 · 作者 Alorith',
+            subtitle: '版本 v$kInstalledVersion · 重看新手引导 · 作者 Alorith',
             trailing: _chevron(scheme),
             onTap: () => _openSection(SettingsSection.help),
           ),
@@ -1592,7 +1592,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const SectionHeader('帮助与关于'),
       _actionRow(
         title: '检查更新',
-        subtitle: '当前 v$kAppVersion · 有新版本时直接下载安装',
+        subtitle: '当前 v$kInstalledVersion · 有新版本时直接下载安装',
         trailing: _chevron(scheme),
         onTap: () async {
           await checkUpdatesManually(context);
@@ -1691,7 +1691,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 1),
       _actionRow(
         title: '关于',
-        subtitle: '版本 v$kAppVersion · 作者 Alorith',
+        subtitle: '版本 v$kInstalledVersion · 作者 Alorith',
         trailing: _chevron(scheme),
         onTap: _showAbout,
       ),
@@ -1706,7 +1706,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
             child: Text(
-              'LiteTavern v$kAppVersion',
+              'LiteTavern v$kInstalledVersion',
               style: TextStyle(
                 fontSize: AppType.meta,
                 color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
@@ -2053,7 +2053,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '版本 v$kAppVersion',
+                '版本 v$kInstalledVersion',
                 style: const TextStyle(fontSize: AppType.body),
               ),
               const SizedBox(height: 8),

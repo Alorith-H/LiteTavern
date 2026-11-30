@@ -61,7 +61,7 @@ class _FakeUpdateService extends UpdateService {
 
   @override
   Future<UpdateInfo?> checkForUpdate({
-    String currentVersion = '0.0.0',
+    String? currentVersion,
     bool? includeDevChannel,
   }) async {
     if (error != null) throw UpdateCheckException(error!);

@@ -219,16 +219,17 @@ class UpdateService {
   /// 关闭时与旧行为完全一致：只 GET `/releases/latest`，预发布一律不选。
   /// 打开时 GET `/releases?per_page=30`，允许预发布并从中挑最高的新版本。
   Future<UpdateInfo?> checkForUpdate({
-    String currentVersion = kAppVersion,
+    String? currentVersion,
     bool? includeDevChannel,
   }) async {
+    final current = currentVersion ?? kInstalledVersion;
     final devChannel = includeDevChannel ??
         (AppSettings.initialized ? AppSettings.updateFromDevChannel : false);
     final response = await _get(devChannel ? releasesUri : latestReleaseUri);
     if (devChannel) {
-      return _parseReleases(response.body, currentVersion: currentVersion);
+      return _parseReleases(response.body, currentVersion: current);
     }
-    return parseRelease(response.body, currentVersion: currentVersion);
+    return parseRelease(response.body, currentVersion: current);
   }
 
   /// 发请求并做统一的状态码 / 超时 / 网络错误映射。

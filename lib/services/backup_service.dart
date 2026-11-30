@@ -176,13 +176,14 @@ class BackupService {
   static Future<Uint8List> createBackup({
     Directory? docs,
     Map<String, Object?>? prefs,
-    String appVersion = kAppVersion,
+    String? appVersion,
     DateTime? now,
     String? password,
     int? kdfIterations,
     Uint8List? salt,
     Uint8List? nonce,
   }) async {
+    final version = appVersion ?? kInstalledVersion;
     final root = docs ?? Storage.docsDir;
     final archive = Archive();
     final collected = <String, List<int>>{};
@@ -203,7 +204,7 @@ class BackupService {
     }
 
     final manifest = BackupManifest(
-      appVersion: appVersion,
+      appVersion: version,
       createdAt: (now ?? DateTime.now()).toUtc(),
       fileCount: collected.length,
       prefCount: (prefs ?? const <String, Object?>{}).length,
@@ -443,16 +444,17 @@ class BackupService {
   static Future<BackupSnapshotInfo> snapshotCurrent({
     Directory? docs,
     Map<String, Object?>? prefs,
-    String appVersion = kAppVersion,
+    String? appVersion,
     DateTime? now,
   }) async {
+    final version = appVersion ?? kInstalledVersion;
     final root = docs ?? Storage.docsDir;
     final at = now ?? DateTime.now();
     try {
       final bytes = await createBackup(
         docs: root,
         prefs: prefs,
-        appVersion: appVersion,
+        appVersion: version,
         now: at.toUtc(),
       );
       final parsed = parseBackup(bytes);

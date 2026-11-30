@@ -48,7 +48,8 @@ Future<void> main() async {
   _installErrorHandlers();
   await Storage.init();
   await AppSettings.init();
-  AppLog.record('App 启动 · v$kAppVersion');
+  await AppInfo.loadInstalledVersion();
+  AppLog.record('App 启动 · v$kInstalledVersion');
   themeModeNotifier.value = switch (AppSettings.themeMode) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
