@@ -37,7 +37,8 @@ double clampScrollOffset(double desired, double maxScrollExtent) {
 bool canLockInitialLocate({required bool hasMessages, required bool loading}) =>
     hasMessages || !loading;
 
-/// 首次打开（没有非空快照）时是否要先藏起列表，等第一次跳到底再显示。
+/// 首次打开（没有非空快照）时是否要先藏起列表，等 maxScrollExtent
+/// 收敛到底后再显示。
 ///
 /// 有上回快照时列表必须第一帧就可见，不能因为收敛还没跑完而藏起来。
 bool shouldHideListOnOpen({required bool hasNonemptySnapshot}) =>

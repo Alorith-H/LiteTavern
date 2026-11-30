@@ -580,123 +580,761 @@ class _ThemeEditDialogState extends State<_ThemeEditDialog> {
   }
 }
 
-/// 聊天页「自定义主题」选择器：套用 / 清除这段聊天的主题。
+/// 聊天页外观选择器：背景 / 气泡 / 富文本 / 可选控件可独立设置。
 ///
 /// 返回 true 表示绑定有变化，调用方需要重载主题与消息缓存。
 Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
   final themes = await CustomThemeStore.list();
-  final current = await CustomThemeStore.themeIdForChat(chatId);
-  final presets = themes.where((t) => t.isBuiltIn).toList(growable: false);
-  final users = themes.where((t) => !t.isBuiltIn).toList(growable: false);
+  final override = await CustomThemeStore.partsOverrideForChat(chatId);
+  final effective = await CustomThemeStore.resolveForChat(chatId);
+  final scenes = themes
+      .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
+      .toList(growable: false);
+  final bubblePresets = themes
+      .where(
+        (t) =>
+            t.id == 'builtin_fresh' ||
+            t.id == 'builtin_novel' ||
+            t.id == 'builtin_highlight' ||
+            (!t.id.startsWith('builtin_bg_') && t.hasCss && !t.hasBackground),
+      )
+      .toList(growable: false);
+  final richTextPresets = themes
+      .where((t) => t.hasRichTextCss)
+      .toList(growable: false);
+  final chromePresets = themes
+      .where((t) => t.hasChromeCss)
+      .toList(growable: false);
+  final hasChromePresets = chromePresets.isNotEmpty;
   if (!context.mounted) return false;
-  const clearValue = CustomThemeStore.noThemeId;
-  final selected = await showModalBottomSheet<String>(
+
+  final selected = await showModalBottomSheet<_AppearancePick>(
     context: context,
     showDragHandle: true,
+    isScrollControlled: true,
     builder: (ctx) {
       final scheme = Theme.of(ctx).colorScheme;
-      Widget tile(CustomTheme theme) => ListTile(
-        contentPadding: EdgeInsets.zero,
-        title: Text(theme.name),
-        subtitle: Text(
-          theme.isBuiltIn
-              ? '预设 · 用主题 CSS 绘制气泡与聊天背景 · 内置只读'
-              : '${theme.hasCss ? '有 CSS' : '无 CSS'}'
-                    '${theme.hasJs ? ' · 有 JS' : ''}'
-                    '${theme.hasBackground ? ' · 有背景' : ''}',
-          style: TextStyle(
-            fontSize: AppType.caption,
-            color: scheme.onSurfaceVariant,
-          ),
-        ),
-        trailing:
-            current == theme.id ||
-                (current == null &&
-                    theme.id == CustomThemeStore.defaultChatThemeId)
-            ? Icon(Icons.check, color: scheme.primary, size: 20)
-            : null,
-        onTap: () => Navigator.pop(ctx, theme.id),
-      );
+      final currentBg = effective.backgroundId;
+      final currentBubbles = effective.bubblesId;
+      final currentRichText = effective.richTextId;
+      final currentChrome = effective.chromeId;
+      final explicitNone = override != null && override.isEmpty;
       return SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+        child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          children: [
-            Text(
-              '这段聊天的自定义主题',
-              style: const TextStyle(
-                fontSize: AppType.body,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '主题 CSS 会绘制 HTML / 纯文本气泡，并可替换聊天背景。未选择时默认用「图书馆」。打开「高级前端渲染」后，顶栏和输入栏也会半透明。',
-              style: TextStyle(
-                fontSize: AppType.caption,
-                color: scheme.onSurfaceVariant,
-              ),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('不使用自定义主题'),
-              subtitle: const Text('不用主题背景和主题气泡，回到原来的外观'),
-              trailing: current == CustomThemeStore.noThemeId
-                  ? Icon(Icons.check, color: scheme.primary, size: 20)
-                  : null,
-              onTap: () => Navigator.pop(ctx, clearValue),
-            ),
-            const Divider(height: 1),
-            if (presets.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 12, bottom: 2),
-                child: Text(
-                  '预设',
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  '这段聊天的外观',
                   style: TextStyle(
-                    fontSize: AppType.caption,
+                    fontSize: AppType.body,
                     fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
                   ),
                 ),
-              ),
-              for (final theme in presets) tile(theme),
-            ],
-            if (users.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.only(top: 14, bottom: 2),
-                child: Text(
-                  '我的主题',
-                  style: TextStyle(
-                    fontSize: AppType.caption,
-                    fontWeight: FontWeight.w600,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-              for (final theme in users) tile(theme),
-            ],
-            if (themes.isEmpty)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 20),
-                child: Text(
-                  '主题库是空的，先到「设置 → 外观与显示 → 自定义主题」新建一个。',
+                const SizedBox(height: 4),
+                Text(
+                  hasChromePresets
+                      ? '背景、气泡、富文本和其它控件可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。'
+                      : '背景、气泡和富文本可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。',
                   style: TextStyle(
                     fontSize: AppType.caption,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-              ),
-          ],
+                const SizedBox(height: 8),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('不使用自定义主题'),
+                  subtitle: Text(
+                    hasChromePresets
+                        ? '不用主题背景、气泡、富文本和控件，回到原来的外观'
+                        : '不用主题背景、气泡和富文本，回到原来的外观',
+                  ),
+                  trailing: explicitNone
+                      ? Icon(Icons.check, color: scheme.primary, size: 20)
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(ctx, const _AppearancePick.clearAll()),
+                ),
+                const Divider(height: 1),
+                Padding(
+                  padding: const EdgeInsets.only(top: 14, bottom: 8),
+                  child: Text(
+                    '背景',
+                    style: TextStyle(
+                      fontSize: AppType.caption,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                GridView.builder(
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  itemCount: scenes.length,
+                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: 3,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 0.85,
+                  ),
+                  itemBuilder: (context, i) {
+                    final theme = scenes[i];
+                    final selectedBg = !explicitNone && currentBg == theme.id;
+                    return InkWell(
+                      onTap: () => Navigator.pop(
+                        ctx,
+                        _AppearancePick.background(theme.id),
+                      ),
+                      borderRadius: BorderRadius.circular(12),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selectedBg
+                                ? scheme.primary
+                                : scheme.outlineVariant,
+                            width: selectedBg ? 2 : 1,
+                          ),
+                        ),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(11),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              _ThemeThumb(theme: theme),
+                              Positioned(
+                                left: 6,
+                                right: 6,
+                                bottom: 6,
+                                child: Text(
+                                  theme.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: Colors.white,
+                                    shadows: const [
+                                      Shadow(
+                                        blurRadius: 6,
+                                        color: Colors.black54,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              if (selectedBg)
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: Icon(
+                                    Icons.check_circle,
+                                    color: scheme.primary,
+                                    size: 18,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Text(
+                    '气泡',
+                    style: TextStyle(
+                      fontSize: AppType.caption,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('跟随背景 / 默认'),
+                  subtitle: const Text('场景背景用半透明气泡；否则用应用默认'),
+                  trailing: !explicitNone && currentBubbles == null
+                      ? Icon(Icons.check, color: scheme.primary, size: 20)
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(ctx, const _AppearancePick.bubbles(null)),
+                ),
+                for (final theme in bubblePresets)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(theme.name),
+                    subtitle: Text(
+                      theme.isBuiltIn ? '预设气泡样式' : '我的气泡 CSS',
+                      style: TextStyle(
+                        fontSize: AppType.caption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: !explicitNone && currentBubbles == theme.id
+                        ? Icon(Icons.check, color: scheme.primary, size: 20)
+                        : null,
+                    onTap: () =>
+                        Navigator.pop(ctx, _AppearancePick.bubbles(theme.id)),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(top: 16, bottom: 4),
+                  child: Text(
+                    '富文本',
+                    style: TextStyle(
+                      fontSize: AppType.caption,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('默认富文本 / 跟随默认'),
+                  subtitle: const Text('使用应用默认的富文本样式'),
+                  trailing: !explicitNone && currentRichText == null
+                      ? Icon(Icons.check, color: scheme.primary, size: 20)
+                      : null,
+                  onTap: () =>
+                      Navigator.pop(ctx, const _AppearancePick.richText(null)),
+                ),
+                for (final theme in richTextPresets)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(theme.name),
+                    subtitle: Text(
+                      theme.isBuiltIn ? '预设富文本样式' : '我的富文本 CSS',
+                      style: TextStyle(
+                        fontSize: AppType.caption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    trailing: !explicitNone && currentRichText == theme.id
+                        ? Icon(Icons.check, color: scheme.primary, size: 20)
+                        : null,
+                    onTap: () =>
+                        Navigator.pop(ctx, _AppearancePick.richText(theme.id)),
+                  ),
+                if (hasChromePresets) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16, bottom: 4),
+                    child: Text(
+                      '其它控件',
+                      style: TextStyle(
+                        fontSize: AppType.caption,
+                        fontWeight: FontWeight.w600,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('跟随默认 / 不使用控件皮肤'),
+                    subtitle: const Text('使用应用默认的控件样式'),
+                    trailing: !explicitNone && currentChrome == null
+                        ? Icon(Icons.check, color: scheme.primary, size: 20)
+                        : null,
+                    onTap: () =>
+                        Navigator.pop(ctx, const _AppearancePick.chrome(null)),
+                  ),
+                  for (final theme in chromePresets)
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(theme.name),
+                      subtitle: Text(
+                        theme.isBuiltIn ? '预设控件样式' : '我的控件 CSS',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      trailing: !explicitNone && currentChrome == theme.id
+                          ? Icon(Icons.check, color: scheme.primary, size: 20)
+                          : null,
+                      onTap: () =>
+                          Navigator.pop(ctx, _AppearancePick.chrome(theme.id)),
+                    ),
+                ],
+              ],
+            ),
+          ),
         ),
       );
     },
   );
   if (selected == null) return false;
-  if (selected == clearValue) {
-    await CustomThemeStore.bindChat(chatId, null);
+  if (selected.clearAll) {
+    await CustomThemeStore.bindChat(chatId, CustomThemeStore.noThemeId);
     return true;
   }
-  await CustomThemeStore.bindChat(chatId, selected);
-  return true;
+  if (selected.backgroundId != null) {
+    await CustomThemeStore.setChatPart(
+      chatId,
+      backgroundId: selected.backgroundId,
+    );
+    return true;
+  }
+  if (selected.bubblesId != null || selected.hasBubblesField) {
+    await CustomThemeStore.setChatPart(
+      chatId,
+      bubblesId: selected.bubblesId,
+      clearBubbles: selected.bubblesId == null,
+    );
+    return true;
+  }
+  if (selected.richTextId != null || selected.hasRichTextField) {
+    await CustomThemeStore.setChatPart(
+      chatId,
+      richTextId: selected.richTextId,
+      clearRichText: selected.richTextId == null,
+    );
+    return true;
+  }
+  if (selected.chromeId != null || selected.hasChromeField) {
+    await CustomThemeStore.setChatPart(
+      chatId,
+      chromeId: selected.chromeId,
+      clearChrome: selected.chromeId == null,
+    );
+    return true;
+  }
+  return false;
+}
+
+class _AppearancePick {
+  const _AppearancePick._({
+    this.backgroundId,
+    this.bubblesId,
+    this.richTextId,
+    this.chromeId,
+    this.clearAll = false,
+    this.hasBubblesField = false,
+    this.hasRichTextField = false,
+    this.hasChromeField = false,
+  });
+
+  const _AppearancePick.clearAll() : this._(clearAll: true);
+
+  const _AppearancePick.background(String id) : this._(backgroundId: id);
+
+  const _AppearancePick.bubbles(String? id)
+    : this._(bubblesId: id, hasBubblesField: true);
+
+  const _AppearancePick.richText(String? id)
+    : this._(richTextId: id, hasRichTextField: true);
+
+  const _AppearancePick.chrome(String? id)
+    : this._(chromeId: id, hasChromeField: true);
+
+  final String? backgroundId;
+  final String? bubblesId;
+  final String? richTextId;
+  final String? chromeId;
+  final bool clearAll;
+  final bool hasBubblesField;
+  final bool hasRichTextField;
+  final bool hasChromeField;
+}
+
+class _ThemeThumb extends StatelessWidget {
+  const _ThemeThumb({required this.theme});
+
+  final CustomTheme theme;
+
+  @override
+  Widget build(BuildContext context) {
+    final asset = theme.bundledAsset;
+    if (asset != null && asset.trim().isNotEmpty) {
+      return Image.asset(asset, fit: BoxFit.cover);
+    }
+    return ColoredBox(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: const Center(child: Icon(Icons.image_outlined, size: 28)),
+    );
+  }
+}
+
+/// 应用默认外观（背景 / 气泡 / 富文本 / 可选控件）。
+Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
+  final themes = await CustomThemeStore.list();
+  final scenes = themes
+      .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
+      .toList(growable: false);
+  final bubblePresets = themes
+      .where(
+        (t) =>
+            t.id == 'builtin_fresh' ||
+            t.id == 'builtin_novel' ||
+            t.id == 'builtin_highlight',
+      )
+      .toList(growable: false);
+  final richTextPresets = themes
+      .where((t) => t.hasRichTextCss)
+      .toList(growable: false);
+  final chromePresets = themes
+      .where((t) => t.hasChromeCss)
+      .toList(growable: false);
+  final hasChromePresets = chromePresets.isNotEmpty;
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return SafeArea(
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final bg = AppSettings.defaultBackgroundId;
+            final bub = AppSettings.defaultBubblesId;
+            final rich = AppSettings.defaultRichTextId;
+            final chrome = AppSettings.defaultChromeId;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '默认外观',
+                      style: TextStyle(
+                        fontSize: AppType.body,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      hasChromePresets
+                          ? '新聊天和没有单独覆盖的聊天会用这里的背景、气泡、富文本和其它控件。'
+                          : '新聊天和没有单独覆盖的聊天会用这里的背景、气泡和富文本。',
+                      style: TextStyle(
+                        fontSize: AppType.caption,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14, bottom: 8),
+                      child: Text(
+                        '默认背景',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: scenes.length,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.85,
+                          ),
+                      itemBuilder: (context, i) {
+                        final theme = scenes[i];
+                        final selected = bg == theme.id;
+                        return InkWell(
+                          onTap: () {
+                            AppSettings.defaultBackgroundId = theme.id;
+                            setLocal(() {});
+                          },
+                          borderRadius: BorderRadius.circular(12),
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: selected
+                                    ? scheme.primary
+                                    : scheme.outlineVariant,
+                                width: selected ? 2 : 1,
+                              ),
+                            ),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(11),
+                              child: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  _ThemeThumb(theme: theme),
+                                  Positioned(
+                                    left: 6,
+                                    right: 6,
+                                    bottom: 6,
+                                    child: Text(
+                                      theme.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.white,
+                                        shadows: [
+                                          Shadow(
+                                            blurRadius: 6,
+                                            color: Colors.black54,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(
+                        '默认气泡',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('跟随背景 / 场景半透明'),
+                      trailing: bub == null
+                          ? Icon(Icons.check, color: scheme.primary, size: 20)
+                          : null,
+                      onTap: () {
+                        AppSettings.defaultBubblesId = null;
+                        setLocal(() {});
+                      },
+                    ),
+                    for (final theme in bubblePresets)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(theme.name),
+                        trailing: bub == theme.id
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () {
+                          AppSettings.defaultBubblesId = theme.id;
+                          setLocal(() {});
+                        },
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(
+                        '默认富文本',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('内置默认富文本'),
+                      subtitle: const Text('使用 App 自带的富文本样式'),
+                      trailing: rich == null
+                          ? Icon(Icons.check, color: scheme.primary, size: 20)
+                          : null,
+                      onTap: () {
+                        AppSettings.defaultRichTextId = null;
+                        setLocal(() {});
+                      },
+                    ),
+                    for (final theme in richTextPresets)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(theme.name),
+                        subtitle: Text(
+                          theme.isBuiltIn ? '预设富文本样式' : '我的富文本 CSS',
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        trailing: rich == theme.id
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () {
+                          AppSettings.defaultRichTextId = theme.id;
+                          setLocal(() {});
+                        },
+                      ),
+                    if (hasChromePresets) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16, bottom: 4),
+                        child: Text(
+                          '默认其它控件',
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('不使用控件皮肤'),
+                        subtitle: const Text('使用 App 自带的顶栏和输入栏样式'),
+                        trailing: chrome == null
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () {
+                          AppSettings.defaultChromeId = null;
+                          setLocal(() {});
+                        },
+                      ),
+                      for (final theme in chromePresets)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(theme.name),
+                          subtitle: Text(
+                            theme.isBuiltIn ? '预设控件样式' : '我的控件 CSS',
+                            style: TextStyle(
+                              fontSize: AppType.caption,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          trailing: chrome == theme.id
+                              ? Icon(
+                                  Icons.check,
+                                  color: scheme.primary,
+                                  size: 20,
+                                )
+                              : null,
+                          onTap: () {
+                            AppSettings.defaultChromeId = theme.id;
+                            setLocal(() {});
+                          },
+                        ),
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
+}
+
+/// 首页壁纸选择（与聊天背景独立）。
+Future<void> showHomeWallpaperPicker(BuildContext context) async {
+  final themes = await CustomThemeStore.list();
+  final scenes = themes
+      .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
+      .toList(growable: false);
+  if (!context.mounted) return;
+  await showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (ctx) {
+      final scheme = Theme.of(ctx).colorScheme;
+      return SafeArea(
+        child: StatefulBuilder(
+          builder: (ctx, setLocal) {
+            final current = AppSettings.homeBackgroundId;
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '首页壁纸',
+                    style: TextStyle(
+                      fontSize: AppType.body,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '高级前端渲染打开时，首页会铺这张图。默认图书馆。',
+                    style: TextStyle(
+                      fontSize: AppType.caption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: scenes.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 3,
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 0.85,
+                        ),
+                    itemBuilder: (context, i) {
+                      final theme = scenes[i];
+                      final selected = current == theme.id;
+                      return InkWell(
+                        onTap: () {
+                          AppSettings.homeBackgroundId = theme.id;
+                          setLocal(() {});
+                        },
+                        borderRadius: BorderRadius.circular(12),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: selected
+                                  ? scheme.primary
+                                  : scheme.outlineVariant,
+                              width: selected ? 2 : 1,
+                            ),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(11),
+                            child: Stack(
+                              fit: StackFit.expand,
+                              children: [
+                                _ThemeThumb(theme: theme),
+                                Positioned(
+                                  left: 6,
+                                  right: 6,
+                                  bottom: 6,
+                                  child: Text(
+                                    theme.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.white,
+                                      shadows: [
+                                        Shadow(
+                                          blurRadius: 6,
+                                          color: Colors.black54,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
+    },
+  );
 }

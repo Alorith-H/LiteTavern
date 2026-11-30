@@ -94,10 +94,7 @@ const int _kStreamFlushMs = 33;
 /// 再次进入且目标是底部时，用它代替超大 initialScrollOffset：后者在
 /// 夹紧之前可能把内容画到视口之外，看起来像空的图书馆。
 class _VisitScrollController extends ScrollController {
-  _VisitScrollController({
-    super.initialScrollOffset,
-    this.pinToMax = false,
-  });
+  _VisitScrollController({super.initialScrollOffset, this.pinToMax = false});
 
   /// 为 true 时，[applyContentDimensions] 会把位置改到当前最大滚动范围。
   /// 初始收敛结束后、或用户开始拖动时必须关掉，否则无法上滑。
@@ -132,8 +129,10 @@ class _VisitScrollPosition extends ScrollPositionWithSingleContext {
 
   @override
   bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
-    final changed =
-        super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+    final changed = super.applyContentDimensions(
+      minScrollExtent,
+      maxScrollExtent,
+    );
     if (!hasPixels) return changed;
     if (owner.pinToMax && pixels != this.maxScrollExtent) {
       correctPixels(this.maxScrollExtent);
@@ -316,8 +315,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 进入聊天的初始定位「收敛完成」标志（settle 方案，见 [_locateInitial]）
   bool _initialLocated = false;
 
-  /// 消息列表是否可以显示：初始收敛跳到真实底部之前保持透明，
-  /// 避免第一帧画在顶部再跳下去（列表仍在树里完整布局）。
+  /// 消息列表是否可以显示：初始收敛到真实底部（maxScrollExtent 稳定）
+  /// 之前保持透明，避免先画在估算位置再跳下去（列表仍在树里完整布局）。
   bool _listRevealed = false;
 
   /// 收敛进行中：期间冻结跟随判定（[_followScroll] 保持 false）
@@ -471,7 +470,7 @@ class _ChatScreenState extends State<ChatScreen> {
         if (pos.pixels != clamped) _scrollCtrl.jumpTo(clamped);
       });
     } else {
-      // 无快照：从顶部开始；等 _load 的消息到达后再跑第一次可见跳转。
+      // 无快照：从顶部开始；等 _load 的消息到达后隐藏着收敛到底再显示。
       _scrollCtrl = _VisitScrollController();
     }
     _warmChatBackground();
@@ -1124,10 +1123,7 @@ class _ChatScreenState extends State<ChatScreen> {
     final pos = _scrollCtrl.position;
     ChatVisitCache.instance.rememberLayout(
       _convId,
-      ChatVisitLayout(
-        maxScrollExtent: pos.maxScrollExtent,
-        pixels: pos.pixels,
-      ),
+      ChatVisitLayout(maxScrollExtent: pos.maxScrollExtent, pixels: pos.pixels),
     );
   }
 
@@ -1244,17 +1240,10 @@ class _ChatScreenState extends State<ChatScreen> {
       final pos = _scrollCtrl.position;
       final max = pos.maxScrollExtent;
       if (pos.pixels != max) _scrollCtrl.jumpTo(max);
-      // 第一次打开：列表在不可见状态下完成第一次「跳到底」后立刻显示，
-      // 不再等 10 帧稳定或 300ms 兜底；后续 settle 继续在可见状态下跑。
+      // 第一次打开：隐藏期间要继续逐帧跳到底。第一帧的 max 仍只是估算，
+      // 此时绝不能显示列表（否则会先闪一下对话中段）；显示统一留给
+      // [_finishLocate] —— 相邻帧 max 收敛（≤1px）或 10 帧上限之后。
       // 有快照的再次进入在 initState 就已经是可见的，这里自然跳过。
-      if (!_isReSettle &&
-          !_listRevealed &&
-          canLockInitialLocate(
-            hasMessages: _messages.isNotEmpty,
-            loading: _loading,
-          )) {
-        setState(() => _listRevealed = true);
-      }
       _locateFrame++;
       final settled =
           _prevMaxExtent != null && (max - _prevMaxExtent!).abs() <= 1;
@@ -4304,73 +4293,78 @@ class _ChatScreenState extends State<ChatScreen> {
             // 布局（透明），没有则只留背景 + 顶栏 + 空列表。
             // 初始收敛跳到真实底部之前列表保持透明但仍完整布局，
             // 避免第一帧画在顶部再跳下去。
-            Opacity(
-              opacity: _listRevealed ? 1 : 0,
-              child: IgnorePointer(
-                ignoring: !_listRevealed,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onTap: () => FocusScope.of(context).unfocus(),
-                  child: NotificationListener<ScrollNotification>(
-                    onNotification: _onScrollNotification,
-                    child: Builder(
-                      builder: (context) {
-                        final start = _messages.length > _visibleCount
-                            ? _messages.length - _visibleCount
-                            : 0;
-                        final headerCount = start > 0 ? 1 : 0;
-                        return ListView.builder(
-                          key: _listViewportKey,
-                          controller: _scrollCtrl,
-                          padding: EdgeInsets.fromLTRB(
-                            14,
-                            frostedChrome ? listTopPadding : 12,
-                            14,
-                            listBottomPadding,
-                          ),
-                          itemCount: _messages.length - start + headerCount,
-                          itemBuilder: (context, raw) {
-                            if (headerCount == 1 && raw == 0) {
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: Center(
-                                  child: Text(
-                                    '上面还有 $start 条更早的消息 · 上滑加载',
-                                    style: TextStyle(
-                                      fontSize: AppType.caption,
-                                      color: scheme.onSurfaceVariant,
+            FrostedContentFade.wrap(
+              enabled: frostedChrome,
+              headerBottom: headerBoxBottom,
+              composerReserve: composerReserve,
+              child: Opacity(
+                opacity: _listRevealed ? 1 : 0,
+                child: IgnorePointer(
+                  ignoring: !_listRevealed,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTap: () => FocusScope.of(context).unfocus(),
+                    child: NotificationListener<ScrollNotification>(
+                      onNotification: _onScrollNotification,
+                      child: Builder(
+                        builder: (context) {
+                          final start = _messages.length > _visibleCount
+                              ? _messages.length - _visibleCount
+                              : 0;
+                          final headerCount = start > 0 ? 1 : 0;
+                          return ListView.builder(
+                            key: _listViewportKey,
+                            controller: _scrollCtrl,
+                            padding: EdgeInsets.fromLTRB(
+                              14,
+                              frostedChrome ? listTopPadding : 12,
+                              14,
+                              listBottomPadding,
+                            ),
+                            itemCount: _messages.length - start + headerCount,
+                            itemBuilder: (context, raw) {
+                              if (headerCount == 1 && raw == 0) {
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Center(
+                                    child: Text(
+                                      '上面还有 $start 条更早的消息 · 上滑加载',
+                                      style: TextStyle(
+                                        fontSize: AppType.caption,
+                                        color: scheme.onSurfaceVariant,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              );
-                            }
-                            final i = start + raw - headerCount;
-                            final m = _messages[i];
-                            // 流式期间只有末条 AI 气泡随数据更新，不进缓存
-                            final streaming =
-                                _generating &&
-                                i == _messages.length - 1 &&
-                                m.role == 'assistant';
-                            // 含实时 WebView 兜底可能的 HTML 行不进 widget 缓存。
-                            final htmlCandidate =
-                                AdvancedRendering.looksLikeHtml(
-                                  DisplayRegexLibrary.apply(
-                                    m.content,
-                                    isUser: m.role == 'user',
-                                  ),
                                 );
-                            if (streaming || htmlCandidate) {
-                              return _buildMessage(scheme, m, i);
-                            }
-                            final cacheKey = _messageStableKey(m, i);
-                            final cached = _msgCache[cacheKey];
-                            if (cached != null) return cached;
-                            final w = _buildMessage(scheme, m, i);
-                            _msgCache[cacheKey] = w;
-                            return w;
-                          },
-                        );
-                      },
+                              }
+                              final i = start + raw - headerCount;
+                              final m = _messages[i];
+                              // 流式期间只有末条 AI 气泡随数据更新，不进缓存
+                              final streaming =
+                                  _generating &&
+                                  i == _messages.length - 1 &&
+                                  m.role == 'assistant';
+                              // 含实时 WebView 兜底可能的 HTML 行不进 widget 缓存。
+                              final htmlCandidate =
+                                  AdvancedRendering.looksLikeHtml(
+                                    DisplayRegexLibrary.apply(
+                                      m.content,
+                                      isUser: m.role == 'user',
+                                    ),
+                                  );
+                              if (streaming || htmlCandidate) {
+                                return _buildMessage(scheme, m, i);
+                              }
+                              final cacheKey = _messageStableKey(m, i);
+                              final cached = _msgCache[cacheKey];
+                              if (cached != null) return cached;
+                              final w = _buildMessage(scheme, m, i);
+                              _msgCache[cacheKey] = w;
+                              return w;
+                            },
+                          );
+                        },
+                      ),
                     ),
                   ),
                 ),
@@ -4431,8 +4425,9 @@ class _ChatScreenState extends State<ChatScreen> {
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          color.withValues(alpha: 0.42),
-          color.withValues(alpha: 0.50),
+          // 极浅 tint：照片必须保持清晰，不能被深色矩形压住。
+          color.withValues(alpha: 0.06),
+          color.withValues(alpha: 0.08),
           color.withValues(alpha: 0),
         ],
         stops: [0, solidHeight / height, 1],
@@ -4455,8 +4450,8 @@ class _ChatScreenState extends State<ChatScreen> {
         end: Alignment.bottomCenter,
         colors: [
           color.withValues(alpha: 0),
-          color.withValues(alpha: 0.40),
-          color.withValues(alpha: 0.28),
+          color.withValues(alpha: 0.08),
+          color.withValues(alpha: 0.06),
         ],
         stops: [0, _bottomScrimFade / height, 1],
       ),

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'storage.dart';
@@ -48,6 +49,21 @@ class CustomTheme {
   bool get hasCss => customCss.trim().isNotEmpty;
   bool get hasJs => customJs.trim().isNotEmpty;
   bool get hasRichTextCss => richTextCss.trim().isNotEmpty;
+
+  /// 是否在 CSS 里显式改顶栏 / 输入栏等原生控件。
+  ///
+  /// 目前没有内置控件皮肤；这里只认约定的 `.lt-chrome*` /
+  /// `.lt-composer*` / `--lt-chrome*` / `--lt-composer*` 钩子。普通气泡
+  /// 主题（`.lt-message`）不会被误判成控件样式。
+  bool get hasChromeCss {
+    final css = customCss.toLowerCase();
+    if (css.trim().isEmpty) return false;
+    return css.contains('.lt-chrome') ||
+        css.contains('.lt-composer') ||
+        css.contains('--lt-chrome') ||
+        css.contains('--lt-composer');
+  }
+
   bool get hasBackground => (background ?? '').trim().isNotEmpty;
   bool get isBuiltIn => builtIn;
 
@@ -103,6 +119,219 @@ class CustomTheme {
       customJs: (raw['customJs'] ?? raw['js'] ?? '').toString(),
       richTextCss: (raw['richTextCss'] ?? raw['richCss'] ?? '').toString(),
       background: background,
+    );
+  }
+}
+
+/// 外观四件套：背景 / 气泡 / 其它控件 / 富文本，可独立设置。
+///
+/// 主题 zip 可以同时带齐四件，但绑定到聊天时不能再塞成单一 themeId；
+/// 每件各自指向一个主题 id（或 null = 用默认）。旧版 `bindings.json`
+/// 里的字符串 themeId 用 [fromLegacyThemeId] 展开。
+@immutable
+class AppearanceParts {
+  const AppearanceParts({
+    this.backgroundId,
+    this.bubblesId,
+    this.chromeId,
+    this.richTextId,
+  });
+
+  final String? backgroundId;
+  final String? bubblesId;
+  final String? chromeId;
+  final String? richTextId;
+
+  bool get isEmpty =>
+      (backgroundId == null || backgroundId!.trim().isEmpty) &&
+      (bubblesId == null || bubblesId!.trim().isEmpty) &&
+      (chromeId == null || chromeId!.trim().isEmpty) &&
+      (richTextId == null || richTextId!.trim().isEmpty);
+
+  /// 旧绑定只存一个主题 id：按主题类型拆成四件。
+  ///
+  /// [theme] 可选：用户主题需要它才能知道有没有背景 / CSS / 富文本；
+  /// 内置 id 不用。
+  factory AppearanceParts.fromLegacyThemeId(String? id, {CustomTheme? theme}) {
+    final trimmed = (id ?? '').trim();
+    if (trimmed.isEmpty || trimmed == CustomThemeStore.noThemeId) {
+      return const AppearanceParts();
+    }
+    if (trimmed.startsWith('builtin_bg_')) {
+      return AppearanceParts(backgroundId: trimmed, bubblesId: trimmed);
+    }
+    if (trimmed == 'builtin_fresh' ||
+        trimmed == 'builtin_novel' ||
+        trimmed == 'builtin_highlight') {
+      return AppearanceParts(bubblesId: trimmed);
+    }
+    final t = theme;
+    if (t != null) {
+      return AppearanceParts(
+        backgroundId:
+            (t.hasBackground || (t.bundledAsset ?? '').trim().isNotEmpty)
+            ? trimmed
+            : null,
+        bubblesId: t.hasCss ? trimmed : null,
+        richTextId: t.hasRichTextCss ? trimmed : null,
+      );
+    }
+    // 磁盘还没读到时先按「有 CSS」处理，不影响内置。
+    return AppearanceParts(bubblesId: trimmed);
+  }
+
+  AppearanceParts copyWith({
+    Object? backgroundId = _unset,
+    Object? bubblesId = _unset,
+    Object? chromeId = _unset,
+    Object? richTextId = _unset,
+  }) => AppearanceParts(
+    backgroundId: identical(backgroundId, _unset)
+        ? this.backgroundId
+        : backgroundId as String?,
+    bubblesId: identical(bubblesId, _unset)
+        ? this.bubblesId
+        : bubblesId as String?,
+    chromeId: identical(chromeId, _unset) ? this.chromeId : chromeId as String?,
+    richTextId: identical(richTextId, _unset)
+        ? this.richTextId
+        : richTextId as String?,
+  );
+
+  static const Object _unset = Object();
+
+  Map<String, dynamic> toJson() => {
+    'backgroundId': backgroundId,
+    'bubblesId': bubblesId,
+    'chromeId': chromeId,
+    'richTextId': richTextId,
+  };
+
+  static AppearanceParts? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    String? pick(String key) {
+      final v = raw[key];
+      if (v == null) return null;
+      final s = v.toString().trim();
+      return s.isEmpty ? null : s;
+    }
+
+    return AppearanceParts(
+      backgroundId: pick('backgroundId') ?? pick('background'),
+      bubblesId: pick('bubblesId') ?? pick('bubbles'),
+      chromeId: pick('chromeId') ?? pick('chrome'),
+      richTextId: pick('richTextId') ?? pick('richText'),
+    );
+  }
+
+  /// 兼容旧 API：挑一个代表 id（背景优先，其次气泡）。
+  String? get legacyThemeId {
+    if (isEmpty) return null;
+    final bg = backgroundId?.trim();
+    if (bg != null && bg.isNotEmpty) return bg;
+    final bub = bubblesId?.trim();
+    if (bub != null && bub.isNotEmpty) return bub;
+    final rich = richTextId?.trim();
+    if (rich != null && rich.isNotEmpty) return rich;
+    final chrome = chromeId?.trim();
+    if (chrome != null && chrome.isNotEmpty) return chrome;
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppearanceParts &&
+          other.backgroundId == backgroundId &&
+          other.bubblesId == bubblesId &&
+          other.chromeId == chromeId &&
+          other.richTextId == richTextId;
+
+  @override
+  int get hashCode =>
+      Object.hash(backgroundId, bubblesId, chromeId, richTextId);
+}
+
+/// 四件套解析后的实际主题层，聊天页用它组背景 / 气泡 CSS / 富文本。
+@immutable
+class EffectiveThemeLayers {
+  const EffectiveThemeLayers({
+    required this.parts,
+    this.backgroundTheme,
+    this.bubblesTheme,
+    this.chromeTheme,
+    this.richTextTheme,
+    this.explicitNone = false,
+  });
+
+  final AppearanceParts parts;
+  final CustomTheme? backgroundTheme;
+  final CustomTheme? bubblesTheme;
+  final CustomTheme? chromeTheme;
+  final CustomTheme? richTextTheme;
+
+  /// 用户显式选了「不使用自定义主题」。
+  final bool explicitNone;
+
+  bool get isNone =>
+      explicitNone ||
+      (backgroundTheme == null &&
+          bubblesTheme == null &&
+          chromeTheme == null &&
+          richTextTheme == null);
+
+  /// 气泡 CSS：气泡件优先；否则场景背景自带的半透明气泡。
+  String get bubbleCss {
+    final bub = bubblesTheme;
+    if (bub != null && bub.hasCss) return bub.customCss;
+    final bg = backgroundTheme;
+    if (bg != null && bg.id.startsWith('builtin_bg_')) {
+      return CustomThemeStore.sceneBubbleCss;
+    }
+    if (bg != null && bg.hasCss) return bg.customCss;
+    return '';
+  }
+
+  String get richTextCss => richTextTheme?.richTextCss ?? '';
+
+  /// 拼成一个 [CustomTheme]，让现有聊天页 / 背景缓存继续吃单一 theme。
+  CustomTheme? get composedTheme {
+    if (isNone) return null;
+    final bg = backgroundTheme;
+    final bub = bubblesTheme;
+    final rich = richTextTheme;
+    final id =
+        bg?.id ??
+        bub?.id ??
+        rich?.id ??
+        chromeTheme?.id ??
+        CustomThemeStore.defaultChatThemeId;
+    final name = bg?.name ?? bub?.name ?? rich?.name ?? chromeTheme?.name ?? id;
+    // 控件件是独立的一层：有自己的 CSS 时追加在气泡 CSS 之后，而不是替换
+    // 气泡；同一主题已被气泡件/背景件选用过时不重复追加。
+    final bubble = bubbleCss;
+    final chrome = chromeTheme;
+    final chromeCss =
+        chrome != null &&
+            chrome.hasChromeCss &&
+            chrome.customCss.trim() != bubble.trim()
+        ? chrome.customCss
+        : '';
+    final css = chromeCss.trim().isEmpty
+        ? bubble
+        : (bubble.trim().isEmpty ? chromeCss : '$bubble\n$chromeCss');
+    final js = (bub?.hasJs == true)
+        ? bub!.customJs
+        : (bg?.hasJs == true ? bg!.customJs : '');
+    return CustomTheme(
+      id: id,
+      name: name,
+      customCss: css,
+      customJs: js,
+      richTextCss: richTextCss,
+      background: bg?.background,
+      builtIn: bg?.builtIn ?? bub?.builtIn ?? false,
+      bundledAsset: bg?.bundledAsset,
     );
   }
 }
@@ -600,16 +829,32 @@ body.lt-chat-bg {
     final dir = _assetDirFor(id);
     if (await dir.exists()) await dir.delete(recursive: true);
     final map = await _readBindings();
-    final stale = map.entries
-        .where((e) => e.value == id)
-        .map((e) => e.key)
-        .toList(growable: false);
-    if (stale.isNotEmpty) {
-      for (final chatId in stale) {
-        map.remove(chatId);
+    var changed = false;
+    for (final entry in map.entries.toList(growable: false)) {
+      final parts = entry.value;
+      var next = parts;
+      if (parts.backgroundId == id) {
+        next = next.copyWith(backgroundId: null);
       }
-      await _writeBindings(map);
+      if (parts.bubblesId == id) {
+        next = next.copyWith(bubblesId: null);
+      }
+      if (parts.chromeId == id) {
+        next = next.copyWith(chromeId: null);
+      }
+      if (parts.richTextId == id) {
+        next = next.copyWith(richTextId: null);
+      }
+      if (next != parts) {
+        changed = true;
+        if (next.isEmpty) {
+          map.remove(entry.key);
+        } else {
+          map[entry.key] = next;
+        }
+      }
     }
+    if (changed) await _writeBindings(map);
   }
 
   /// 读取一个主题资源文件；路径不合法 / 文件不存在返回 null。
@@ -710,25 +955,45 @@ body.lt-chat-bg {
 
   // ------------------------------------------------------- 每聊天绑定 --
 
-  static Future<Map<String, String>> _readBindings() async {
-    if (!await _bindings.exists()) return <String, String>{};
+  static Future<Map<String, AppearanceParts>> _readBindings() async {
+    if (!await _bindings.exists()) return <String, AppearanceParts>{};
     try {
       final raw = jsonDecode(await _bindings.readAsString());
-      if (raw is! Map) return <String, String>{};
-      return {
-        for (final entry in raw.entries)
-          if (entry.value is String &&
-              (entry.value as String).trim().isNotEmpty)
-            entry.key.toString(): entry.value as String,
-      };
+      if (raw is! Map) return <String, AppearanceParts>{};
+      final out = <String, AppearanceParts>{};
+      var hadLegacy = false;
+      for (final entry in raw.entries) {
+        final key = entry.key.toString();
+        final value = entry.value;
+        if (value is String) {
+          hadLegacy = true;
+          final id = value.trim();
+          if (id.isEmpty) continue;
+          if (isNoThemeId(id)) {
+            out[key] = const AppearanceParts();
+            continue;
+          }
+          final theme = await load(id);
+          out[key] = AppearanceParts.fromLegacyThemeId(id, theme: theme);
+          continue;
+        }
+        final parts = AppearanceParts.fromJson(value);
+        if (parts == null) continue;
+        out[key] = parts;
+      }
+      if (hadLegacy) {
+        await _writeBindings(out);
+      }
+      return out;
     } catch (_) {
-      return <String, String>{};
+      return <String, AppearanceParts>{};
     }
   }
 
-  static Future<void> _writeBindings(Map<String, String> map) async {
+  static Future<void> _writeBindings(Map<String, AppearanceParts> map) async {
     await _ensureRoot();
-    await _bindings.writeAsString(jsonEncode(map));
+    final encoded = {for (final e in map.entries) e.key: e.value.toJson()};
+    await _bindings.writeAsString(jsonEncode(encoded));
   }
 
   /// 未绑定聊天在高级渲染下使用的默认主题（图书馆）。
@@ -739,10 +1004,22 @@ body.lt-chat-bg {
 
   static bool isNoThemeId(String? id) => id == noThemeId;
 
-  /// 这段聊天当前绑定的主题 id；没有则 null。显式关闭时为 [noThemeId]。
+  /// 这段聊天当前绑定的主题 id（兼容旧 API）；没有则 null。
+  /// 显式关闭时为 [noThemeId]。
   static Future<String?> themeIdForChat(String chatId) async {
     if (chatId.trim().isEmpty) return null;
     final map = await _readBindings();
+    if (!map.containsKey(chatId)) return null;
+    final parts = map[chatId]!;
+    if (parts.isEmpty) return noThemeId;
+    return parts.legacyThemeId;
+  }
+
+  /// 这段聊天的四件套覆盖；没有覆盖返回 null（走 App 默认）。
+  static Future<AppearanceParts?> partsOverrideForChat(String chatId) async {
+    if (chatId.trim().isEmpty) return null;
+    final map = await _readBindings();
+    if (!map.containsKey(chatId)) return null;
     return map[chatId];
   }
 
@@ -753,10 +1030,123 @@ body.lt-chat-bg {
     final map = await _readBindings();
     if (themeId == null || themeId.trim().isEmpty) {
       map.remove(chatId);
+    } else if (isNoThemeId(themeId)) {
+      map[chatId] = const AppearanceParts();
     } else {
-      map[chatId] = themeId;
+      final theme = await load(themeId);
+      map[chatId] = AppearanceParts.fromLegacyThemeId(themeId, theme: theme);
     }
     await _writeBindings(map);
+  }
+
+  /// 写入整套四件（null = 清除覆盖，走 App 默认）。
+  static Future<void> bindChatParts(
+    String chatId,
+    AppearanceParts? parts,
+  ) async {
+    if (chatId.trim().isEmpty) return;
+    final map = await _readBindings();
+    if (parts == null) {
+      map.remove(chatId);
+    } else {
+      map[chatId] = parts;
+    }
+    await _writeBindings(map);
+  }
+
+  /// 只改四件中的一件，其它件保持（没有覆盖时从当前有效套件拷贝）。
+  static Future<void> setChatPart(
+    String chatId, {
+    String? backgroundId,
+    String? bubblesId,
+    String? chromeId,
+    String? richTextId,
+    bool clearBackground = false,
+    bool clearBubbles = false,
+    bool clearChrome = false,
+    bool clearRichText = false,
+  }) async {
+    if (chatId.trim().isEmpty) return;
+    // 只改覆盖层：缺的件继续继承 App 默认，不要把默认写死进这段聊天。
+    final current =
+        await partsOverrideForChat(chatId) ?? const AppearanceParts();
+    var next = current;
+    if (clearBackground) {
+      next = next.copyWith(backgroundId: null);
+    } else if (backgroundId != null) {
+      next = next.copyWith(backgroundId: backgroundId);
+    }
+    if (clearBubbles) {
+      next = next.copyWith(bubblesId: null);
+    } else if (bubblesId != null) {
+      next = next.copyWith(bubblesId: bubblesId);
+    }
+    if (clearChrome) {
+      next = next.copyWith(chromeId: null);
+    } else if (chromeId != null) {
+      next = next.copyWith(chromeId: chromeId);
+    }
+    if (clearRichText) {
+      next = next.copyWith(richTextId: null);
+    } else if (richTextId != null) {
+      next = next.copyWith(richTextId: richTextId);
+    }
+    await bindChatParts(chatId, next);
+  }
+
+  /// App 默认四件套（背景默认图书馆）。
+  static AppearanceParts appDefaultParts() {
+    // 延迟读 AppSettings，避免循环导入时初始化问题：storage 已导入。
+    return AppearanceParts(
+      backgroundId: AppSettings.defaultBackgroundId,
+      bubblesId: AppSettings.defaultBubblesId,
+      chromeId: AppSettings.defaultChromeId,
+      richTextId: AppSettings.defaultRichTextId,
+    );
+  }
+
+  /// 有效四件套：聊天覆盖优先，否则 App 默认。显式「不用主题」返回空套。
+  static Future<AppearanceParts> resolveForChat(String chatId) async {
+    final override = await partsOverrideForChat(chatId);
+    if (override != null) {
+      // 空套 = 显式不用主题；非空 = 用户自选（缺的件再补 App 默认）。
+      if (override.isEmpty) return const AppearanceParts();
+      final defaults = appDefaultParts();
+      return AppearanceParts(
+        backgroundId: override.backgroundId ?? defaults.backgroundId,
+        bubblesId: override.bubblesId ?? defaults.bubblesId,
+        chromeId: override.chromeId ?? defaults.chromeId,
+        richTextId: override.richTextId ?? defaults.richTextId,
+      );
+    }
+    return appDefaultParts();
+  }
+
+  static Future<CustomTheme?> _loadPart(String? id) async {
+    final trimmed = (id ?? '').trim();
+    if (trimmed.isEmpty || isNoThemeId(trimmed)) return null;
+    return load(trimmed);
+  }
+
+  /// 解析四件套并装载各层主题。
+  static Future<EffectiveThemeLayers> loadEffectiveThemeLayers(
+    String chatId,
+  ) async {
+    final override = await partsOverrideForChat(chatId);
+    if (override != null && override.isEmpty) {
+      return const EffectiveThemeLayers(
+        parts: AppearanceParts(),
+        explicitNone: true,
+      );
+    }
+    final parts = await resolveForChat(chatId);
+    return EffectiveThemeLayers(
+      parts: parts,
+      backgroundTheme: await _loadPart(parts.backgroundId),
+      bubblesTheme: await _loadPart(parts.bubblesId),
+      chromeTheme: await _loadPart(parts.chromeId),
+      richTextTheme: await _loadPart(parts.richTextId),
+    );
   }
 
   /// 直接取这段聊天绑定的主题；未绑定 / 显式关闭 / 文件丢失都返回 null。
@@ -767,15 +1157,10 @@ body.lt-chat-bg {
     return load(id);
   }
 
-  /// 高级渲染下这段聊天实际使用的主题：显式绑定优先，未绑定则图书馆，
-  /// 显式「不使用自定义主题」仍返回 null。
+  /// 高级渲染下这段聊天实际使用的主题：四件套合成；显式「不使用」返回 null。
   static Future<CustomTheme?> loadEffectiveForChat(String chatId) async {
-    final id = await themeIdForChat(chatId);
-    if (isNoThemeId(id)) return null;
-    if (id == null || id.trim().isEmpty) {
-      return load(defaultChatThemeId);
-    }
-    return load(id);
+    final layers = await loadEffectiveThemeLayers(chatId);
+    return layers.composedTheme;
   }
 
   // -------------------------------------------------------- 导入 / 导出 --

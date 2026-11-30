@@ -34,6 +34,7 @@ void main() {
   });
 
   tearDown(() {
+    ChatVisitCache.instance.clear();
     HtmlBubbleImageCache.instance.clear();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
@@ -659,6 +660,58 @@ void main() {
     });
   });
 
+    test('列表内容渐隐比旧 scrim 长，AR 关时不产生 ShaderMask', () {
+      expect(FrostedContentFade.topFadeLength, greaterThan(24));
+      expect(FrostedContentFade.bottomFadeLength, greaterThan(28));
+      expect(FrostedContentFade.topFadeLength, 72);
+      expect(FrostedContentFade.bottomFadeLength, 96);
+
+      const bounds = Rect.fromLTWH(0, 0, 400, 2000);
+      final g = FrostedContentFade.maskGradient(
+        bounds: bounds,
+        headerBottom: 200,
+        composerReserve: 160,
+      );
+      expect(g.colors.length, 6);
+      expect(g.stops, isNotNull);
+      // stops 单调
+      final stops = g.stops!;
+      for (var i = 1; i < stops.length; i++) {
+        expect(stops[i], greaterThanOrEqualTo(stops[i - 1]));
+      }
+      // 顶栏盒子以上透明，输入栏保留区内透明
+      expect(stops[1], closeTo(200 / 2000, 0.0001));
+      expect(stops[4], closeTo((2000 - 160) / 2000, 0.0001));
+
+      // wrap 关闭时不建 ShaderMask
+      const child = SizedBox();
+      final off = FrostedContentFade.wrap(
+        enabled: false,
+        headerBottom: 200,
+        composerReserve: 160,
+        child: child,
+      );
+      expect(off, same(child));
+      expect(off, isNot(isA<ShaderMask>()));
+      final on = FrostedContentFade.wrap(
+        enabled: true,
+        headerBottom: 200,
+        composerReserve: 160,
+        child: child,
+      );
+      expect(on, isA<ShaderMask>());
+      expect((on as ShaderMask).blendMode, BlendMode.dstIn);
+    });
+
+    test('聊天页源码：AR 开才套 ShaderMask，不在照片上铺深色矩形', () {
+      final source = File('lib/screens/chat_screen.dart').readAsStringSync();
+      expect(source, contains('FrostedContentFade.wrap('));
+      expect(source, contains('enabled: frostedChrome'));
+      expect(source, isNot(contains('alpha: 0.42')));
+      expect(source, isNot(contains('alpha: 0.50')));
+    });
+
+
   group('HTML 文本辅助', () {
     test('plainTextFromHtml 去标签并解码实体', () {
       expect(
@@ -746,11 +799,9 @@ void main() {
 
     test('空列表 remember 把消息和布局一起清掉', () {
       final cache = ChatVisitCache.instance;
-      cache.remember(
-        'chat-empty-layout',
-        [message('旧消息')],
-        layout: const ChatVisitLayout(maxScrollExtent: 900, pixels: 880),
-      );
+      cache.remember('chat-empty-layout', [
+        message('旧消息'),
+      ], layout: const ChatVisitLayout(maxScrollExtent: 900, pixels: 880));
       expect(cache.readLayout('chat-empty-layout'), isNotNull);
 
       cache.remember('chat-empty-layout', const <ChatMessage>[]);
@@ -797,14 +848,113 @@ void main() {
       cache.rememberLayout('chat-orphan', orphan);
       expect(cache.readLayout('chat-orphan'), isNull);
 
-      cache.remember(
-        'chat-existing',
-        [message('有快照')],
-        layout: const ChatVisitLayout(maxScrollExtent: 100, pixels: 20),
-      );
+      cache.remember('chat-existing', [
+        message('有快照'),
+      ], layout: const ChatVisitLayout(maxScrollExtent: 100, pixels: 20));
       const updated = ChatVisitLayout(maxScrollExtent: 300, pixels: 250);
       cache.rememberLayout('chat-existing', updated);
       expect(cache.readLayout('chat-existing'), updated);
+    });
+  });
+
+  group('聊天首帧消息快照落盘', () {
+    ChatMessage message(String text, {int timestamp = 1}) =>
+        ChatMessage(role: 'assistant', content: text, timestamp: timestamp);
+
+    File cacheFile() =>
+        File('${Storage.docsDir.path}/${ChatVisitCache.fileName}');
+
+    test('remember + persistNow + clearMemory + hydrate 恢复消息与布局', () async {
+      final cache = ChatVisitCache.instance;
+      const layout = ChatVisitLayout(maxScrollExtent: 2400, pixels: 2380);
+      cache.remember('disk-a', [
+        message('持久化一'),
+        message('持久化二'),
+      ], layout: layout);
+
+      await cache.persistNow();
+      expect(cacheFile().existsSync(), isTrue);
+
+      // 模拟进程被杀：内存清空，磁盘仍在。
+      cache.clearMemory();
+      expect(cache.length, 0);
+
+      await cache.hydrate();
+      final restored = cache.read('disk-a');
+      expect(restored, isNotNull);
+      expect(restored!.map((m) => m.content).toList(), ['持久化一', '持久化二']);
+      expect(cache.readLayout('disk-a'), layout);
+    });
+
+    test('空 remember 清掉内存条目，也清掉磁盘里的同一段聊天', () async {
+      final cache = ChatVisitCache.instance;
+      cache.remember('disk-b', [message('会被清掉')]);
+      await cache.persistNow();
+
+      cache.remember('disk-b', const <ChatMessage>[]);
+      await cache.persistNow();
+      expect(cache.read('disk-b'), isNull);
+
+      cache.clearMemory();
+      await cache.hydrate();
+      expect(cache.read('disk-b'), isNull);
+      expect(cache.length, 0);
+    });
+
+    test('落盘后仍最多 48 段，LRU 最早的条目不会被 hydrate 带回来', () async {
+      final cache = ChatVisitCache.instance;
+      for (var i = 0; i <= ChatVisitCache.maxChats; i++) {
+        cache.remember(
+          'disk-lru-$i',
+          [message('消息 $i')],
+          layout: ChatVisitLayout(
+            maxScrollExtent: 100 + i.toDouble(),
+            pixels: 50,
+          ),
+        );
+      }
+      await cache.persistNow();
+
+      cache.clearMemory();
+      await cache.hydrate();
+      expect(cache.length, ChatVisitCache.maxChats);
+      expect(cache.read('disk-lru-0'), isNull);
+      expect(cache.read('disk-lru-1'), isNotNull);
+      expect(cache.read('disk-lru-${ChatVisitCache.maxChats}'), isNotNull);
+    });
+
+    test('每段只落盘最后 200 条消息', () async {
+      final cache = ChatVisitCache.instance;
+      final messages = [
+        for (var i = 0; i < 250; i++) message('第 $i 条', timestamp: i),
+      ];
+      cache.remember('disk-cap', messages);
+      await cache.persistNow();
+
+      cache.clearMemory();
+      await cache.hydrate();
+      final restored = cache.read('disk-cap');
+      expect(restored, isNotNull);
+      expect(restored!.length, ChatVisitCache.maxMessagesPerChat);
+      expect(restored.first.content, '第 50 条');
+      expect(restored.last.content, '第 249 条');
+    });
+
+    test('hydrate 遇到缺失或损坏文件不抛异常，并保持空缓存', () async {
+      final cache = ChatVisitCache.instance;
+      final file = cacheFile();
+      if (file.existsSync()) file.deleteSync();
+
+      cache.remember('disk-missing-pre', [message('内存残留')]);
+      await cache.hydrate();
+      expect(cache.length, 0);
+      expect(cache.read('disk-missing-pre'), isNull);
+
+      file.writeAsStringSync('{ 这不是合法 JSON');
+      cache.remember('disk-corrupt-pre', [message('内存残留')]);
+      await cache.hydrate();
+      expect(cache.length, 0);
+      expect(cache.read('disk-corrupt-pre'), isNull);
     });
   });
 
@@ -877,18 +1027,9 @@ void main() {
         visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 880),
         1000,
       );
-      expect(
-        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 879),
-        879,
-      );
-      expect(
-        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: -20),
-        0,
-      );
-      expect(
-        visitInitialScrollOffset(maxScrollExtent: 0, pixels: 0),
-        0,
-      );
+      expect(visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 879), 879);
+      expect(visitInitialScrollOffset(maxScrollExtent: 1000, pixels: -20), 0);
+      expect(visitInitialScrollOffset(maxScrollExtent: 0, pixels: 0), 0);
     });
 
     test('clampScrollOffset：超大夹到 max，max<=0 或负数位置归零', () {

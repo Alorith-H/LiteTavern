@@ -1068,6 +1068,182 @@ final ok = a < b;
     });
   });
 
+  group('外观四件套', () {
+    File bindingsFile() =>
+        File('${Storage.docsDir.path}/custom_themes/bindings.json');
+
+    void writeLegacyBindings(Map<String, String> values) {
+      final file = bindingsFile();
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(jsonEncode(values));
+    }
+
+    test('旧字符串 themeId 读回时迁移成四件套，旧聊天外观不变', () async {
+      const legacy = CustomTheme(
+        id: 'theme_legacy_parts',
+        name: '旧版主题',
+        customCss: '.lt-message { color: #123456; }',
+        customJs: 'document.body.dataset.legacy = "1";',
+        richTextCss: '.lt-rich-quote { color: pink; }',
+        background: 'background.jpg',
+      );
+      await CustomThemeStore.save(legacy);
+      writeLegacyBindings({'chat-legacy': legacy.id});
+
+      // 旧版只存一个 id：按主题内容拆成背景 / 气泡 / 富文本三件。
+      final expected = AppearanceParts.fromLegacyThemeId(
+        legacy.id,
+        theme: legacy,
+      );
+      expect(expected.backgroundId, legacy.id);
+      expect(expected.bubblesId, legacy.id);
+      expect(expected.richTextId, legacy.id);
+      expect(expected.chromeId, isNull);
+
+      final parts = await CustomThemeStore.partsOverrideForChat('chat-legacy');
+      expect(parts, expected);
+
+      // 读回时已经写回四件套 JSON，而不是继续保留字符串。
+      final raw =
+          jsonDecode(bindingsFile().readAsStringSync()) as Map<String, dynamic>;
+      expect(raw['chat-legacy'], isA<Map>());
+      expect(raw['chat-legacy'], {
+        'backgroundId': legacy.id,
+        'bubblesId': legacy.id,
+        'chromeId': null,
+        'richTextId': legacy.id,
+      });
+
+      // 迁移前后聊天实际使用的主题层保持一致。
+      final oldView = await CustomThemeStore.load(legacy.id);
+      final layers = await CustomThemeStore.loadEffectiveThemeLayers(
+        'chat-legacy',
+      );
+      expect(layers.parts, expected);
+      expect(layers.backgroundTheme?.id, legacy.id);
+      expect(layers.bubblesTheme?.id, legacy.id);
+      expect(layers.richTextTheme?.id, legacy.id);
+      final composed = layers.composedTheme;
+      expect(composed, isNotNull);
+      expect(composed!.customCss, oldView!.customCss);
+      expect(composed.customJs, oldView.customJs);
+      expect(composed.richTextCss, oldView.richTextCss);
+      expect(composed.background, oldView.background);
+    });
+
+    test('旧内置场景绑定迁移后仍是同一个背景和气泡', () async {
+      expect(
+        AppearanceParts.fromLegacyThemeId('builtin_bg_library'),
+        const AppearanceParts(
+          backgroundId: 'builtin_bg_library',
+          bubblesId: 'builtin_bg_library',
+        ),
+      );
+      expect(
+        AppearanceParts.fromLegacyThemeId('builtin_fresh'),
+        const AppearanceParts(bubblesId: 'builtin_fresh'),
+      );
+
+      writeLegacyBindings({'chat-scene': 'builtin_bg_library'});
+      final parts = await CustomThemeStore.partsOverrideForChat('chat-scene');
+      expect(
+        parts,
+        const AppearanceParts(
+          backgroundId: 'builtin_bg_library',
+          bubblesId: 'builtin_bg_library',
+        ),
+      );
+      final raw =
+          jsonDecode(bindingsFile().readAsStringSync()) as Map<String, dynamic>;
+      expect(raw['chat-scene'], isA<Map>());
+
+      final composed = (await CustomThemeStore.loadEffectiveThemeLayers(
+        'chat-scene',
+      )).composedTheme;
+      expect(composed?.id, 'builtin_bg_library');
+      expect(composed?.customCss, CustomThemeStore.sceneBubbleCss);
+      expect(composed?.background, 'background.jpg');
+      expect(composed?.bundledAsset, 'assets/chat_backgrounds/library.jpg');
+    });
+
+    test('独立设置气泡不会改动背景件', () async {
+      await CustomThemeStore.setChatPart(
+        'chat-independent',
+        bubblesId: 'builtin_fresh',
+      );
+      var parts = await CustomThemeStore.partsOverrideForChat(
+        'chat-independent',
+      );
+      expect(parts?.bubblesId, 'builtin_fresh');
+      expect(parts?.backgroundId, isNull);
+      var resolved = await CustomThemeStore.resolveForChat('chat-independent');
+      expect(resolved.backgroundId, AppSettings.kDefaultBackgroundId);
+
+      await CustomThemeStore.setChatPart(
+        'chat-independent',
+        backgroundId: 'builtin_bg_cafe',
+      );
+      await CustomThemeStore.setChatPart(
+        'chat-independent',
+        bubblesId: 'builtin_highlight',
+      );
+      parts = await CustomThemeStore.partsOverrideForChat('chat-independent');
+      expect(parts?.backgroundId, 'builtin_bg_cafe');
+      expect(parts?.bubblesId, 'builtin_highlight');
+      resolved = await CustomThemeStore.resolveForChat('chat-independent');
+      expect(resolved.backgroundId, 'builtin_bg_cafe');
+      expect(resolved.bubblesId, 'builtin_highlight');
+    });
+
+    test('默认聊天背景是图书馆', () {
+      expect(AppSettings.kDefaultBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.defaultBackgroundId, AppSettings.kDefaultBackgroundId);
+
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_cafe');
+      AppSettings.defaultBackgroundId = '';
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
+    });
+
+    test('首页壁纸默认图书馆，且与聊天默认背景独立', () {
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+
+      AppSettings.homeBackgroundId = 'builtin_bg_street';
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_street');
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_cafe');
+
+      AppSettings.homeBackgroundId = '';
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+    });
+
+    test('无覆盖或部件字段为空时回落应用默认', () async {
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+      AppSettings.defaultBubblesId = 'builtin_fresh';
+      AppSettings.defaultChromeId = null;
+      AppSettings.defaultRichTextId = 'builtin_highlight';
+
+      final defaults = CustomThemeStore.appDefaultParts();
+      expect(defaults.backgroundId, 'builtin_bg_cafe');
+      expect(await CustomThemeStore.resolveForChat('chat-unbound'), defaults);
+
+      // 只覆盖气泡：其它未设置的件（含背景）继续继承 App 默认。
+      await CustomThemeStore.bindChatParts(
+        'chat-partial',
+        const AppearanceParts(bubblesId: 'builtin_novel'),
+      );
+      final resolved = await CustomThemeStore.resolveForChat('chat-partial');
+      expect(resolved.bubblesId, 'builtin_novel');
+      expect(resolved.backgroundId, defaults.backgroundId);
+      expect(resolved.chromeId, defaults.chromeId);
+      expect(resolved.richTextId, defaults.richTextId);
+    });
+  });
+
   group('插件挂载解析', () {
     test('有效挂载点与查询参数', () {
       expect(HtmlMount.parse('/chat/body/end')?.surface, '/chat/body/end');

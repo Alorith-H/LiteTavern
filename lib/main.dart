@@ -8,6 +8,7 @@ import 'screens/home_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/app_log.dart';
 import 'services/chat_background_cache.dart';
+import 'services/chat_visit_cache.dart';
 import 'services/storage.dart';
 
 // ---------------------------------------------------------- 设计令牌 --
@@ -51,6 +52,8 @@ Future<void> main() async {
   _installErrorHandlers();
   await Storage.init();
   await AppSettings.init();
+  // 读回上次离开时的消息快照 / 布局：进程被杀后重开也能第一帧落在底部。
+  await ChatVisitCache.instance.hydrate();
   await AppInfo.loadInstalledVersion();
   AppLog.record('App 启动 · v$kInstalledVersion');
   themeModeNotifier.value = switch (AppSettings.themeMode) {

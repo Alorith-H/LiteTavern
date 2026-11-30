@@ -133,6 +133,96 @@ class FrostedChrome extends StatelessWidget {
   }
 }
 
+/// 消息列表内容向浮动顶栏 / 输入栏渐隐的 alpha 遮罩。
+///
+/// 与 [FrostedChromeBand] 各管一件事：磨砂带只负责模糊和极浅着色，
+/// 这里用 [BlendMode.dstIn] 直接下调列表像素的 alpha，让气泡文字在
+/// chrome 边缘逐渐消失，而不是被顶栏 / 输入栏一刀切。
+///
+/// 只在 AR 开（磨砂 chrome）时套在列表上；AR 关仍是 v0.47 的不透明
+/// AppBar + 胶囊，[wrap] 原样返回 child，不会产生 [ShaderMask]。
+abstract final class FrostedContentFade {
+  const FrostedContentFade._();
+
+  /// 顶栏盒子底边往下、内容重新变实心的尾巴长度（dp）。
+  /// 旧 scrim 只有 24dp，几乎看不出过渡；这里拉到 72dp。
+  static const double topFadeLength = 72;
+
+  /// 输入栏保留区上沿往上、内容开始变透明的尾巴长度（dp）。
+  /// 旧 scrim 只有 28dp，末条气泡仍像硬矩形；这里拉到 96dp。
+  static const double bottomFadeLength = 96;
+
+  /// 给消息列表套渐隐遮罩。关闭时直接返回 child，不建 ShaderMask。
+  static Widget wrap({
+    required Widget child,
+    required bool enabled,
+    required double headerBottom,
+    required double composerReserve,
+  }) {
+    if (!enabled) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (bounds) => maskGradient(
+        bounds: bounds,
+        headerBottom: headerBottom,
+        composerReserve: composerReserve,
+      ).createShader(bounds),
+      child: child,
+    );
+  }
+
+  /// 顶 / 底两段 alpha 渐变：顶部由透明过渡到实心，底部再由实心过渡到透明。
+  ///
+  /// 顶栏盒子（[headerBottom]）以上完全透明；往下 [topFadeLength] 内变实心。
+  /// 输入栏保留区（body 底部往上 [composerReserve]）内完全透明；往上
+  /// [bottomFadeLength] 内由实心渐隐。屏幕很矮时把中间实心区压到 0，
+  /// 保证 stops 单调，不会出现倒序渐变。
+  static LinearGradient maskGradient({
+    required Rect bounds,
+    required double headerBottom,
+    required double composerReserve,
+  }) {
+    final height = bounds.height;
+    double stopAt(double y) {
+      if (height <= 0) return 0;
+      return ((y - bounds.top) / height).clamp(0.0, 1.0).toDouble();
+    }
+
+    final topClearEnd = stopAt(headerBottom);
+    var topOpaqueStart = stopAt(headerBottom + topFadeLength);
+    if (topOpaqueStart < topClearEnd) topOpaqueStart = topClearEnd;
+
+    final composerTop = bounds.bottom - composerReserve;
+    var bottomOpaqueEnd = stopAt(composerTop - bottomFadeLength);
+    if (bottomOpaqueEnd < topOpaqueStart) bottomOpaqueEnd = topOpaqueStart;
+    var bottomClearStart = stopAt(composerTop);
+    if (bottomClearStart < bottomOpaqueEnd) {
+      bottomClearStart = bottomOpaqueEnd;
+    }
+
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [
+        Color(0x00FFFFFF),
+        Color(0x00FFFFFF),
+        Color(0xFFFFFFFF),
+        Color(0xFFFFFFFF),
+        Color(0x00FFFFFF),
+        Color(0x00FFFFFF),
+      ],
+      stops: [
+        0,
+        topClearEnd,
+        topOpaqueStart,
+        bottomOpaqueEnd,
+        bottomClearStart,
+        1,
+      ],
+    );
+  }
+}
+
 /// 顶栏 / 输入栏的模糊带：整块 rect 只跑一个降采样 [BackdropFilter]，
 /// 再叠当前 scrim 渐变。带本身不拦截滚动 / 点击，胶囊仍然单独可点。
 class FrostedChromeBand extends StatelessWidget {

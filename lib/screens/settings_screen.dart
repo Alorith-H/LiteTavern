@@ -1446,6 +1446,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
       const Divider(height: 1),
       _actionRow(
+        title: '默认外观',
+        subtitle: '应用默认的背景 / 气泡；聊天可再单独覆盖',
+        trailing: _chevron(scheme),
+        onTap: () async {
+          await showAppDefaultAppearancePicker(context);
+          if (mounted) setState(() {});
+        },
+      ),
+      const Divider(height: 1),
+      _actionRow(
+        title: '首页壁纸',
+        subtitle: '高级渲染打开时首页铺的背景，默认图书馆',
+        trailing: _chevron(scheme),
+        onTap: () async {
+          await showHomeWallpaperPicker(context);
+          if (mounted) setState(() {});
+        },
+      ),
+      const Divider(height: 1),
+      _actionRow(
         title: '聊天页插件',
         subtitle: '导入 zip / .ltp，启用后把 HTML 挂成状态栏、浮层或整页',
         trailing: _chevron(scheme),

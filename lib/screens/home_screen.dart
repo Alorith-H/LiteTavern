@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -9,7 +10,9 @@ import '../services/active_generations.dart';
 import '../services/bookmarks.dart';
 import '../services/card_downloader.dart';
 import '../services/card_importer.dart';
+import '../services/chat_background_cache.dart';
 import '../services/chat_index.dart';
+import '../services/custom_themes.dart';
 import '../services/file_pick.dart';
 import '../services/import_report.dart';
 import '../services/storage.dart';
@@ -50,9 +53,23 @@ class _HomeScreenState extends State<HomeScreen> {
   /// 0 = 单人，1 = 群聊（仅会话内记忆，重启回单人）
   int _tab = 0;
 
+  /// 壁纸缓存 key：首页独立于聊天，不和任何 convId 撞。
+  static const String _homeBackgroundCacheKey = '__lt_home__';
+
+  /// 首页壁纸；AR 关着 / 解析不到时为 null（走 v0.47 不透明首页）。
+  ChatBackground? _homeBackground;
+
+  /// 当前壁纸对应的 homeBackgroundId（用于设置页返回时判断是否要换图）。
+  String? _homeBackgroundId;
+
   @override
   void initState() {
     super.initState();
+    // 首帧就同步确定已知的打包场景（内置 id），不等文件 / 主题异步读取。
+    _homeBackground = _initialHomeBackground();
+    _homeBackgroundId = _homeBackground == null
+        ? null
+        : AppSettings.homeBackgroundId;
     _reload();
     // 启动时静默检查更新（v0.23.0）：一天最多一次，有新版才弹窗。
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -63,7 +80,116 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
+  /// 首帧壁纸：AR 开时内置 id 直接映射到打包 JPEG；用户主题先铺默认图书馆，
+  /// 由 [_loadHomeBackground] 异步换成真实图，避免第一帧空白或错色。
+  ChatBackground? _initialHomeBackground() {
+    if (!AppSettings.advancedRenderingEnabled) return null;
+    final id = AppSettings.homeBackgroundId;
+    final theme = CustomThemeStore.builtinById(id);
+    final asset = (theme?.bundledAsset ?? '').trim();
+    final background = asset.isEmpty
+        ? ChatBackgroundCache.instance.defaultBackground
+        : ChatBackground(
+            provider: AssetImage(asset),
+            bundledAsset: asset,
+            sourceKey: id,
+          );
+    _decodeHomeAsset(background);
+    return background;
+  }
+
+  void _decodeHomeAsset(ChatBackground background) {
+    final asset = (background.bundledAsset ?? '').trim();
+    if (asset.isEmpty) return;
+    unawaited(() async {
+      await ChatBackgroundCache.instance.decodeAsset(asset);
+      if (mounted) setState(() {});
+    }());
+  }
+
+  /// 读取首页壁纸（设置页可能刚改过 homeBackgroundId）。
+  Future<void> _loadHomeBackground() async {
+    if (!mounted) return;
+    if (!AppSettings.advancedRenderingEnabled) {
+      if (_homeBackground != null) {
+        setState(() {
+          _homeBackground = null;
+          _homeBackgroundId = null;
+        });
+      }
+      return;
+    }
+
+    final id = AppSettings.homeBackgroundId;
+    var theme = await CustomThemeStore.load(id);
+    // 主题被删 / id 失效时回落到默认图书馆，首页不出现空白壁纸。
+    theme ??= CustomThemeStore.builtinById(AppSettings.kDefaultBackgroundId);
+    final assets = theme == null || (theme.bundledAsset ?? '').trim().isNotEmpty
+        ? const <String, String>{}
+        : await CustomThemeStore.loadAssetDataUris(theme.id);
+    if (!mounted) return;
+
+    var resolved = ChatBackgroundCache.instance.resolveForChat(
+      convId: _homeBackgroundCacheKey,
+      theme: theme,
+      advancedRenderingEnabled: true,
+      assets: assets,
+    );
+    if (resolved == null || resolved.provider == null) {
+      final fallback = CustomThemeStore.builtinById(
+        AppSettings.kDefaultBackgroundId,
+      );
+      resolved = ChatBackgroundCache.instance.resolveForChat(
+        convId: _homeBackgroundCacheKey,
+        theme: fallback,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+    }
+
+    // 打包场景先解码并 pin 住，下一帧直接用 RawImage；用户图预热 ImageCache。
+    final asset = (resolved?.bundledAsset ?? '').trim();
+    if (asset.isNotEmpty) {
+      await ChatBackgroundCache.instance.decodeAsset(asset);
+    } else {
+      final provider = resolved?.provider;
+      if (provider != null) {
+        try {
+          await ChatBackgroundCache.instance.precacheProvider(
+            provider,
+            context,
+          );
+        } catch (_) {
+          // 图片损坏 / 工具环境没有解码器：保留旧壁纸，不要闪白。
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _homeBackground = resolved;
+      _homeBackgroundId = id;
+    });
+  }
+
   Future<void> _reload() async {
+    // 设置页返回：AR / homeBackgroundId 可能刚变。先同步换上已知的内置场景，
+    // 用户主题再交给 _loadHomeBackground 异步细化，避免回到首页先闪一帧旧图。
+    final wantedId = AppSettings.homeBackgroundId;
+    final advanced = AppSettings.advancedRenderingEnabled;
+    if (!advanced) {
+      if (_homeBackground != null) {
+        setState(() {
+          _homeBackground = null;
+          _homeBackgroundId = null;
+        });
+      }
+    } else if (_homeBackground == null || _homeBackgroundId != wantedId) {
+      setState(() {
+        _homeBackground = _initialHomeBackground();
+        _homeBackgroundId = _homeBackground == null ? null : wantedId;
+      });
+    }
+
     final list = await Storage.loadCharacters();
     final groups = await Storage.loadGroups();
     if (!mounted) return;
@@ -73,6 +199,7 @@ class _HomeScreenState extends State<HomeScreen> {
       _loading = false;
       _previewCache.clear(); // 角色可能被编辑，简介缓存整体失效
     });
+    await _loadHomeBackground();
   }
 
   /// 成员名字（角色被删除后回退 null，行里只显示现存成员）。
@@ -395,8 +522,84 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final media = MediaQuery.of(context);
+    final homeBackground = AppSettings.advancedRenderingEnabled
+        ? _homeBackground
+        : null;
+    final showWallpaper =
+        homeBackground != null &&
+        homeBackground.active &&
+        (homeBackground.provider != null ||
+            (homeBackground.bundledAsset ?? '').trim().isNotEmpty);
+    // 首页列表文字仍是主题色：浅色主题铺浅色半透明水洗，深色主题铺深色水洗，
+    // 保证照片透出来的同时文字可读。只是一层 Container 色块，不是新的 wash 系统。
+    final homeWash = Theme.of(context).brightness == Brightness.dark
+        ? Colors.black.withValues(alpha: 0.42)
+        : scheme.surface.withValues(alpha: 0.7);
+
+    final content = _loading
+        ? const Center(child: CircularProgressIndicator())
+        : Column(
+            children: [
+              // 顶部分段切换：单人 | 群聊（胶囊、hairline、滑动指示 v0.9.0）
+              _buildSegmented(),
+              // 搜索框：下划线式（无边框盒）
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: TextField(
+                  decoration: InputDecoration(
+                    hintText: _tab == 0 ? '搜索角色（名字 / 简介）' : '搜索群聊（名字 / 成员）',
+                    hintStyle: TextStyle(
+                      fontSize: AppType.caption,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.search_outlined,
+                      size: 22,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    prefixIconConstraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 22,
+                    ),
+                    isDense: true,
+                    filled: false,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                    enabledBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: scheme.outline),
+                    ),
+                    focusedBorder: UnderlineInputBorder(
+                      borderSide: BorderSide(color: scheme.primary, width: 1.4),
+                    ),
+                  ),
+                  onChanged: (v) => setState(() => _query = v),
+                ),
+              ),
+              // 单人/群聊切换：内容区 250ms 交叉淡入（easeOutCubic）。
+              // child 换 key 触发切换，两份列表不同时构建
+              Expanded(
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 250),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: CurvedAnimation(
+                      parent: animation,
+                      curve: Curves.easeOutCubic,
+                    ),
+                    child: child,
+                  ),
+                  child: _buildList(scheme, key: ValueKey(_tab)),
+                ),
+              ),
+            ],
+          );
+
     return Scaffold(
+      // 仅壁纸显示时让 body 铺到顶栏后面；AR 关保持 v0.47 的普通不透明顶栏。
+      extendBodyBehindAppBar: showWallpaper,
       appBar: AppBar(
+        backgroundColor: showWallpaper ? Colors.transparent : null,
+        elevation: showWallpaper ? 0 : null,
+        scrolledUnderElevation: showWallpaper ? 0 : null,
         title: const Text('LiteTavern'),
         actions: [
           IconButton(
@@ -406,70 +609,25 @@ class _HomeScreenState extends State<HomeScreen> {
               await Navigator.of(
                 context,
               ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
-              // 设置里可能重看了引导，回来刷新列表无副作用
+              // 设置里可能重看了引导 / 换了首页壁纸，回来统一刷新。
               _reload();
             },
           ),
         ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : Column(
-              children: [
-                // 顶部分段切换：单人 | 群聊（胶囊、hairline、滑动指示 v0.9.0）
-                _buildSegmented(),
-                // 搜索框：下划线式（无边框盒）
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                  child: TextField(
-                    decoration: InputDecoration(
-                      hintText: _tab == 0 ? '搜索角色（名字 / 简介）' : '搜索群聊（名字 / 成员）',
-                      hintStyle: TextStyle(
-                        fontSize: AppType.caption,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_outlined,
-                        size: 22,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      prefixIconConstraints: const BoxConstraints(
-                        minWidth: 36,
-                        minHeight: 22,
-                      ),
-                      isDense: true,
-                      filled: false,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                      enabledBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: scheme.outline),
-                      ),
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(
-                          color: scheme.primary,
-                          width: 1.4,
-                        ),
-                      ),
-                    ),
-                    onChanged: (v) => setState(() => _query = v),
-                  ),
-                ),
-                // 单人/群聊切换：内容区 250ms 交叉淡入（easeOutCubic）。
-                // child 换 key 触发切换，两份列表不同时构建
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 250),
-                    transitionBuilder: (child, animation) => FadeTransition(
-                      opacity: CurvedAnimation(
-                        parent: animation,
-                        curve: Curves.easeOutCubic,
-                      ),
-                      child: child,
-                    ),
-                    child: _buildList(scheme, key: ValueKey(_tab)),
-                  ),
-                ),
-              ],
-            ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (showWallpaper) _buildHomeWallpaper(homeBackground, homeWash),
+          // 透到顶栏后面时把内容让到顶栏下方；其余情况保持原布局。
+          Padding(
+            padding: showWallpaper
+                ? EdgeInsets.only(top: kToolbarHeight + media.padding.top)
+                : EdgeInsets.zero,
+            child: content,
+          ),
+        ],
+      ),
       floatingActionButton: _tab == 0
           ? FloatingActionButton.extended(
               onPressed: _showImportSheet,
@@ -481,6 +639,57 @@ class _HomeScreenState extends State<HomeScreen> {
               icon: const Icon(Icons.group_add_outlined, size: 20),
               label: const Text('新建群聊'),
             ),
+    );
+  }
+
+  /// 首页壁纸层：已 pin 的解码图第一帧直接 RawImage；否则用打包 asset
+  /// 立即进树，深色兜底只在图还没解出时露一帧。最后叠低透明度水洗。
+  Widget _buildHomeWallpaper(ChatBackground background, Color wash) {
+    final decoded = ChatBackgroundCache.instance.decodedImageForBackground(
+      background,
+    );
+    final asset = (background.bundledAsset ?? '').trim();
+    final provider = background.provider;
+    return Positioned.fill(
+      child: IgnorePointer(
+        child: RepaintBoundary(
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const ColoredBox(color: ChatBackground.sceneFallbackColor),
+              if (decoded != null)
+                RawImage(
+                  image: decoded,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  filterQuality: FilterQuality.medium,
+                )
+              else if (asset.isNotEmpty)
+                Image.asset(
+                  asset,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  gaplessPlayback: true,
+                  // 不要淡入：第一帧就交出 child，避免先闪白。
+                  frameBuilder: (_, child, _, _) => child,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                )
+              else if (provider != null)
+                Image(
+                  image: provider,
+                  fit: BoxFit.cover,
+                  alignment: Alignment.center,
+                  gaplessPlayback: true,
+                  frameBuilder: (_, child, _, _) => child,
+                  excludeFromSemantics: true,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
+              ColoredBox(color: wash),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

@@ -1719,6 +1719,85 @@ class AppSettings {
       _sp.setBool(_kThemeJavascript, v);
   static const _kThemeJavascript = 'theme_javascript_enabled';
 
+  /// 应用默认背景（场景 / 主题 id），默认图书馆。
+  static const String kDefaultBackgroundId = 'builtin_bg_library';
+  static const _kDefaultBackgroundId = 'appearance_default_background_id';
+  static const _kDefaultBubblesId = 'appearance_default_bubbles_id';
+  static const _kDefaultChromeId = 'appearance_default_chrome_id';
+  static const _kDefaultRichTextId = 'appearance_default_rich_text_id';
+  static const _kHomeBackgroundId = 'home_background_id';
+
+  static String get defaultBackgroundId {
+    final v = (_sp.getString(_kDefaultBackgroundId) ?? '').trim();
+    return v.isEmpty ? kDefaultBackgroundId : v;
+  }
+
+  static set defaultBackgroundId(String v) {
+    final t = v.trim();
+    if (t.isEmpty) {
+      _sp.remove(_kDefaultBackgroundId);
+    } else {
+      _sp.setString(_kDefaultBackgroundId, t);
+    }
+  }
+
+  static String? get defaultBubblesId {
+    final v = (_sp.getString(_kDefaultBubblesId) ?? '').trim();
+    return v.isEmpty ? null : v;
+  }
+
+  static set defaultBubblesId(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) {
+      _sp.remove(_kDefaultBubblesId);
+    } else {
+      _sp.setString(_kDefaultBubblesId, t);
+    }
+  }
+
+  static String? get defaultChromeId {
+    final v = (_sp.getString(_kDefaultChromeId) ?? '').trim();
+    return v.isEmpty ? null : v;
+  }
+
+  static set defaultChromeId(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) {
+      _sp.remove(_kDefaultChromeId);
+    } else {
+      _sp.setString(_kDefaultChromeId, t);
+    }
+  }
+
+  static String? get defaultRichTextId {
+    final v = (_sp.getString(_kDefaultRichTextId) ?? '').trim();
+    return v.isEmpty ? null : v;
+  }
+
+  static set defaultRichTextId(String? v) {
+    final t = (v ?? '').trim();
+    if (t.isEmpty) {
+      _sp.remove(_kDefaultRichTextId);
+    } else {
+      _sp.setString(_kDefaultRichTextId, t);
+    }
+  }
+
+  /// 首页壁纸，独立于聊天；默认图书馆。
+  static String get homeBackgroundId {
+    final v = (_sp.getString(_kHomeBackgroundId) ?? '').trim();
+    return v.isEmpty ? kDefaultBackgroundId : v;
+  }
+
+  static set homeBackgroundId(String v) {
+    final t = v.trim();
+    if (t.isEmpty) {
+      _sp.remove(_kHomeBackgroundId);
+    } else {
+      _sp.setString(_kHomeBackgroundId, t);
+    }
+  }
+
   static const _kChatAnimations = 'chat_animations';
 
   /// 对话动效（v0.47.0）：流式光标与新消息浮现。默认开。
