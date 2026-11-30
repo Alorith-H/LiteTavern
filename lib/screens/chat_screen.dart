@@ -23,10 +23,12 @@ import '../services/chat_export_files.dart';
 import '../services/chat_background_cache.dart';
 import '../services/chat_gen_settings.dart';
 import '../services/chat_index_cache.dart';
+import '../services/chat_visit_cache.dart';
 import '../services/chat_index.dart';
 import '../services/chat_transcript.dart';
 import '../services/custom_themes.dart';
 import '../services/chat_layout.dart';
+import '../services/chat_reveal.dart';
 import '../services/display_regex.dart';
 import '../services/external_links.dart';
 import '../services/file_pick.dart';
@@ -255,8 +257,15 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 进入聊天的初始定位「收敛完成」标志（settle 方案，见 [_locateInitial]）
   bool _initialLocated = false;
 
+  /// 消息列表是否可以显示：初始收敛跳到真实底部之前保持透明，
+  /// 避免第一帧画在顶部再跳下去（列表仍在树里完整布局）。
+  bool _listRevealed = false;
+
   /// 收敛进行中：期间冻结跟随判定（[_followScroll] 保持 false）
   bool _locating = false;
+
+  /// 收敛代次：重启收敛 / 中止时自增，让上一轮已排队的 postFrame 回调作废。
+  int _locateSeq = 0;
 
   /// 本轮收敛上一帧的 maxScrollExtent（相邻两帧差值 ≤1px 即收敛）
   double? _prevMaxExtent;
@@ -362,6 +371,17 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _htmlRenderer = HtmlBubbleRenderer()..addListener(_onHtmlRendererChanged);
     _initialBackground = ChatBackgroundCache.instance.initialFor(_convId);
+    // 重进聊天：先把上次画过的消息铺上，文件读完再整体替换。
+    final snapshot = ChatVisitCache.instance.read(_convId);
+    if (snapshot != null && snapshot.isNotEmpty) {
+      _messages = snapshot;
+      // 快照不必等 _load：第一帧布局完成后就开始收敛，列表先隐藏，
+      // 跳到真实底部再显示，避免「先出现在顶部再跳下去」。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _locateInitial();
+      });
+    }
     _warmChatBackground();
     _scrollCtrl.addListener(_onScroll);
     // 程序化写入（截图预热、替我说一句、听写等）也要刷新发送钮的可用态
@@ -369,13 +389,27 @@ class _ChatScreenState extends State<ChatScreen> {
     _load();
   }
 
-  /// 首帧先把上次 / 默认背景解码起来；图片本来就在树里，这里只是预热。
+  /// 首帧先把上次 / 默认背景解码起来。
+  ///
+  /// 打包场景图无 context 立即开始解码（library 优先），不等到 post-frame；
+  /// 普通 `Image` 的 ImageCache 预热仍放在第一帧之后，作为额外兜底。
   void _warmChatBackground() {
+    final asset = _initialBackground.bundledAsset;
+    if (asset != null && asset.trim().isNotEmpty) {
+      unawaited(() async {
+        await ChatBackgroundCache.instance.decodeAsset(asset);
+        if (mounted) setState(() {});
+      }());
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final provider = _initialBackground.provider;
       if (provider == null) return;
-      unawaited(precacheImage(provider, context).catchError((_) {}));
+      unawaited(
+        ChatBackgroundCache.instance
+            .precacheProvider(provider, context)
+            .catchError((_) {}),
+      );
     });
   }
 
@@ -439,6 +473,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    // 离开页面时留一份消息快照：下次进来第一帧先画出来，不用等文件。
+    ChatVisitCache.instance.remember(_convId, _messages);
     // v0.10.0：只解绑后台生成的 UI 监听，不取消请求 —— 生成在后台跑完，
     // 完成由管理器落库；重进本页时 _load 里的接管逻辑恢复显示。
     ActiveGenerations.instance.of(_convId)?.detach();
@@ -470,6 +506,28 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   // ------------------------------------------------------------- 加载 --
+
+  /// 文件消息即将替换首帧快照：判断是否需要重新隐藏列表并收敛。
+  ///
+  /// 快照已经收敛并显示在底部、且文件内容没变时保持可见；否则先隐藏，
+  /// 让新内容在不可见状态下完成布局与定位，再显示。
+  bool _prepareLoadedMessages(List<ChatMessage> loaded) {
+    final restart = shouldRestartInitialReveal(
+      revealed: _listRevealed,
+      contentChanged: chatMessageListsDiffer(_messages, loaded),
+    );
+    if (restart) _abortLocateForReload();
+    return restart;
+  }
+
+  /// 读盘结果 setState 之后：隐藏着重启收敛，或保持可见并安排兜底轮。
+  void _afterLoadedMessages(bool restartReveal) {
+    if (restartReveal) {
+      _locateInitial();
+      return;
+    }
+    _scheduleReSettleIfRevealed();
+  }
 
   /// 页面级插件的 CSS inset 变量：给插件避开顶栏 / 浮动输入栏用。
   Map<String, String> _htmlCssVariables() {
@@ -640,6 +698,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       msgs = fresh.messages;
     }
+    final fileMessages = List.of(msgs);
+    final restartReveal = _prepareLoadedMessages(fileMessages);
     setState(() {
       _card = card;
       _theme = advanced.theme;
@@ -649,7 +709,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _chatBackground = background;
       _backgroundResolved = true;
       // 防御：无论来源如何都复制成可增长列表（_doSend 会 add）
-      _messages = List.of(msgs);
+      _messages = fileMessages;
       _visibleCount = _pageSize;
       _summary = data.summary;
       _hitStats = data.hitStats; // 旧会话无记录 = null（不显示命中率）
@@ -657,10 +717,13 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
+      if (restartReveal) _listRevealed = false;
       _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     });
-    _locateInitial();
+    // 始终以文件内容为准：快照只服务首帧，不保留过期消息。
+    ChatVisitCache.instance.remember(_convId, _messages);
+    _afterLoadedMessages(restartReveal);
   }
 
   /// 群聊加载：群定义 + 现存成员卡 + 会话（无开场白，用户先发言）。
@@ -711,6 +774,8 @@ class _ChatScreenState extends State<ChatScreen> {
       if (!mounted) return;
       msgs = fresh.messages;
     }
+    final fileMessages = List.of(msgs);
+    final restartReveal = _prepareLoadedMessages(fileMessages);
     setState(() {
       _group = group;
       _members = members;
@@ -721,7 +786,7 @@ class _ChatScreenState extends State<ChatScreen> {
       _chatBackground = background;
       _backgroundResolved = true;
       // 防御：复制成可增长列表，杜绝任何来源的不可变列表
-      _messages = List.of(msgs);
+      _messages = fileMessages;
       _visibleCount = _pageSize;
       _summary = data.summary;
       _hitStats = data.hitStats; // 旧会话无记录 = null（不显示命中率）
@@ -729,10 +794,13 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
+      if (restartReveal) _listRevealed = false;
       _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     });
-    _locateInitial();
+    // 群聊同样以文件内容替换快照，避免显示上一次的旧成员发言。
+    ChatVisitCache.instance.remember(_convId, _messages);
+    _afterLoadedMessages(restartReveal);
   }
 
   /// 生成中重进接管（v0.10.0）：目标消息以任务权威缓冲 fullText 整段
@@ -995,6 +1063,21 @@ class _ChatScreenState extends State<ChatScreen> {
     _startSettle(reSettle: false);
   }
 
+  /// 中止当前收敛，并让上一轮已排队的 postFrame 回调作废。
+  ///
+  /// 读盘内容替换快照 / 需要重新定位时调用；列表由调用方隐藏后再重启。
+  void _abortLocateForReload() {
+    _locateSeq++;
+    _locating = false;
+    _initialLocated = false;
+    _isReSettle = false;
+    _prevMaxExtent = null;
+    _locateFrame = 0;
+    _followScroll = false;
+    _reSettleTimer?.cancel();
+    _reSettleTimer = null;
+  }
+
   /// 发起一轮收敛（[_reSettleTimer] 到点的兜底轮 [reSettle] 为 true）。
   void _startSettle({required bool reSettle}) {
     _isReSettle = reSettle;
@@ -1002,14 +1085,20 @@ class _ChatScreenState extends State<ChatScreen> {
     _locateFrame = 0;
     _followScroll = false;
     _locating = true;
-    _scheduleLocateFrame();
+    final seq = ++_locateSeq;
+    _scheduleLocateFrame(seq);
   }
 
-  void _scheduleLocateFrame() {
+  void _scheduleLocateFrame(int seq) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_locating) return;
-      if (!mounted || !_scrollCtrl.hasClients) {
+      if (!_locating || seq != _locateSeq) return;
+      if (!mounted) {
         _locating = false;
+        return;
+      }
+      if (!_scrollCtrl.hasClients) {
+        // 列表还没挂上 / 还没布局：下一帧再看，不消耗 10 帧预算。
+        _scheduleLocateFrame(seq);
         return;
       }
       if (_userDragging) {
@@ -1030,18 +1119,36 @@ class _ChatScreenState extends State<ChatScreen> {
       if (settled || _locateFrame >= 10) {
         _finishLocate();
       } else {
-        _scheduleLocateFrame();
+        _scheduleLocateFrame(seq);
       }
     });
   }
 
   void _finishLocate() {
     _locating = false;
+    if (!canLockInitialLocate(
+      hasMessages: _messages.isNotEmpty,
+      loading: _loading,
+    )) {
+      // 空列表 + 还在读盘：不能锁定，否则文件消息到达后不会再收敛。
+      _initialLocated = false;
+      _followScroll = true;
+      _reSettleTimer?.cancel();
+      return;
+    }
     _initialLocated = true;
     _followScroll = true;
+    if (!_listRevealed) {
+      setState(() => _listRevealed = true);
+    }
     if (_isReSettle) return; // 兜底轮结束，不再递归
-    // 兜底：300ms 后再执行一次同样的收敛（防字体/异步布局二次变化）。
-    // 用户已拖离底部（_followScroll=false）时不兜底，绝不与用户抢位置。
+    _scheduleReSettleIfRevealed();
+  }
+
+  /// 收敛完成后 300ms 再跑一轮兜底（字体 / HTML 图片的二次布局）。
+  /// 用户已拖离底部时不兜底，绝不与用户抢位置。
+  void _scheduleReSettleIfRevealed() {
+    if (!_listRevealed || !_followScroll) return;
     _reSettleTimer?.cancel();
     _reSettleTimer = Timer(const Duration(milliseconds: 300), () {
       if (!mounted || !_scrollCtrl.hasClients) return;
@@ -3733,13 +3840,14 @@ class _ChatScreenState extends State<ChatScreen> {
     final advanced = AppSettings.advancedRenderingEnabled;
     final loading = _loading || !ready;
 
-    // AR 关着仍保持 v0.47 的不透明顶栏 + spinner 加载页。
-    if (loading && !advanced) {
-      return Scaffold(
-        appBar: AppBar(),
-        body: const Center(child: CircularProgressIndicator()),
-      );
-    }
+    // 标题 / 头像身份：push 方已经知道名字时第一帧就能显示，不等 _card。
+    final avatarId = card?.id ?? widget.charId;
+    final avatarName = card?.name ?? widget.chatName ?? '';
+    final showAvatar =
+        !_isGroup && avatarId.trim().isNotEmpty && avatarName.trim().isNotEmpty;
+
+    // AR 关着也直接画 v0.47 的不透明顶栏 + 消息列表（没有图书馆背景）。
+    // 不再先返回一整页 spinner：那会闪一下再弹成对话。
 
     // 主题（亮度+主题色）/ 宽度 / 字号 / 时间戳开关变化 → 气泡缓存整体失效
     final cacheToken = (
@@ -3783,6 +3891,10 @@ class _ChatScreenState extends State<ChatScreen> {
     );
     final showChatBackground = chatBackground != null;
     final backgroundProvider = chatBackground?.provider;
+    // 打包场景 JPEG 已解码并 pin 在缓存里：首帧直接画 RawImage 像素。
+    final decodedScene = ChatBackgroundCache.instance.decodedImageForBackground(
+      chatBackground,
+    );
     // 总开关打开：浮动磨砂顶栏 + 半透明输入栏。关掉则仍是 v0.47 不透明顶栏和胶囊。
     final frostedChrome = advanced;
     final backgroundAsset = _theme?.background;
@@ -3883,14 +3995,15 @@ class _ChatScreenState extends State<ChatScreen> {
                     if (_isGroup) ...[
                       const Icon(Icons.groups_outlined, size: 26),
                       const SizedBox(width: 10),
-                    ] else ...[
-                      // v0.45.0：点标题栏头像直接进编辑页
+                    ] else if (showAvatar) ...[
+                      // v0.45.0：点标题栏头像直接进编辑页；card 还没加载时
+                      // 先用 push 方给的 charId + chatName，不在这里 card!。
                       GestureDetector(
                         onTap: _editCharacter,
                         behavior: HitTestBehavior.opaque,
                         child: CharacterAvatar(
-                          id: card!.id,
-                          name: card.name,
+                          id: avatarId,
+                          name: avatarName,
                           size: 34,
                         ),
                       ),
@@ -3974,7 +4087,20 @@ class _ChatScreenState extends State<ChatScreen> {
                         // 场景 JPEG 仍由 Flutter 铺满；内置主题直接用 AssetImage，
                         // 不再等 loadAssetDataUris 的 base64 内存图。只有主题 CSS
                         // 真的在画 html / body / .lt-chat-bg 时才叠一层 CSS WebView。
-                        if (backgroundProvider != null)
+                        if (decodedScene != null)
+                          // 已 pin 住的解码图：frame 0 就有像素，不依赖
+                          // ImageCache / AssetImage 的异步首帧。
+                          Positioned.fill(
+                            child: RawImage(
+                              image: decodedScene,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.center,
+                              filterQuality: FilterQuality.medium,
+                            ),
+                          )
+                        else if (backgroundProvider != null)
+                          // 还没解码完成时仍把 Image 放进树里，解出第一帧
+                          // 立刻出现；深色 ColoredBox 只在下面兜底。
                           Positioned.fill(
                             child: Image(
                               image: backgroundProvider,
@@ -4029,78 +4155,82 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             // 消息列表铺满 body，最后再按浮动输入栏实测高度留白。
-            // 加载中沿用同一个背景 / 磨砂顶栏 / 半透明输入栏，只在列表区域转圈，
-            // 避免先闪一页不透明 AppBar + spinner 再换成背景。
-            if (loading)
-              const Positioned.fill(
-                child: Center(child: CircularProgressIndicator()),
-              )
-            else
-              GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onTap: () => FocusScope.of(context).unfocus(),
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onScrollNotification,
-                  child: Builder(
-                    builder: (context) {
-                      final start = _messages.length > _visibleCount
-                          ? _messages.length - _visibleCount
-                          : 0;
-                      final headerCount = start > 0 ? 1 : 0;
-                      return ListView.builder(
-                        key: _listViewportKey,
-                        controller: _scrollCtrl,
-                        padding: EdgeInsets.fromLTRB(
-                          14,
-                          frostedChrome ? listTopPadding : 12,
-                          14,
-                          listBottomPadding,
-                        ),
-                        itemCount: _messages.length - start + headerCount,
-                        itemBuilder: (context, raw) {
-                          if (headerCount == 1 && raw == 0) {
-                            return Padding(
-                              padding: const EdgeInsets.only(bottom: 10),
-                              child: Center(
-                                child: Text(
-                                  '上面还有 $start 条更早的消息 · 上滑加载',
-                                  style: TextStyle(
-                                    fontSize: AppType.caption,
-                                    color: scheme.onSurfaceVariant,
+            // 加载中不再用整页 / 列表区居中 spinner 替代内容：有快照则先
+            // 布局（透明），没有则只留背景 + 顶栏 + 空列表。
+            // 初始收敛跳到真实底部之前列表保持透明但仍完整布局，
+            // 避免第一帧画在顶部再跳下去。
+            Opacity(
+              opacity: _listRevealed ? 1 : 0,
+              child: IgnorePointer(
+                ignoring: !_listRevealed,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => FocusScope.of(context).unfocus(),
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onScrollNotification,
+                    child: Builder(
+                      builder: (context) {
+                        final start = _messages.length > _visibleCount
+                            ? _messages.length - _visibleCount
+                            : 0;
+                        final headerCount = start > 0 ? 1 : 0;
+                        return ListView.builder(
+                          key: _listViewportKey,
+                          controller: _scrollCtrl,
+                          padding: EdgeInsets.fromLTRB(
+                            14,
+                            frostedChrome ? listTopPadding : 12,
+                            14,
+                            listBottomPadding,
+                          ),
+                          itemCount: _messages.length - start + headerCount,
+                          itemBuilder: (context, raw) {
+                            if (headerCount == 1 && raw == 0) {
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 10),
+                                child: Center(
+                                  child: Text(
+                                    '上面还有 $start 条更早的消息 · 上滑加载',
+                                    style: TextStyle(
+                                      fontSize: AppType.caption,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            );
-                          }
-                          final i = start + raw - headerCount;
-                          final m = _messages[i];
-                          // 流式期间只有末条 AI 气泡随数据更新，不进缓存
-                          final streaming =
-                              _generating &&
-                              i == _messages.length - 1 &&
-                              m.role == 'assistant';
-                          // 含实时 WebView 兜底可能的 HTML 行不进 widget 缓存。
-                          final htmlCandidate = AdvancedRendering.looksLikeHtml(
-                            DisplayRegexLibrary.apply(
-                              m.content,
-                              isUser: m.role == 'user',
-                            ),
-                          );
-                          if (streaming || htmlCandidate) {
-                            return _buildMessage(scheme, m, i);
-                          }
-                          final cacheKey = _messageStableKey(m, i);
-                          final cached = _msgCache[cacheKey];
-                          if (cached != null) return cached;
-                          final w = _buildMessage(scheme, m, i);
-                          _msgCache[cacheKey] = w;
-                          return w;
-                        },
-                      );
-                    },
+                              );
+                            }
+                            final i = start + raw - headerCount;
+                            final m = _messages[i];
+                            // 流式期间只有末条 AI 气泡随数据更新，不进缓存
+                            final streaming =
+                                _generating &&
+                                i == _messages.length - 1 &&
+                                m.role == 'assistant';
+                            // 含实时 WebView 兜底可能的 HTML 行不进 widget 缓存。
+                            final htmlCandidate =
+                                AdvancedRendering.looksLikeHtml(
+                                  DisplayRegexLibrary.apply(
+                                    m.content,
+                                    isUser: m.role == 'user',
+                                  ),
+                                );
+                            if (streaming || htmlCandidate) {
+                              return _buildMessage(scheme, m, i);
+                            }
+                            final cacheKey = _messageStableKey(m, i);
+                            final cached = _msgCache[cacheKey];
+                            if (cached != null) return cached;
+                            final w = _buildMessage(scheme, m, i);
+                            _msgCache[cacheKey] = w;
+                            return w;
+                          },
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
+            ),
             if (showHtmlOverlay)
               ChatHtmlOverlay(
                 fragments: _chatMounts,
@@ -5487,6 +5617,10 @@ class _ChatScreenState extends State<ChatScreen> {
         ? const Color(0xFFD8D2CC)
         : scheme.onSurfaceVariant;
     final card = _card;
+    final avatarId = card?.id ?? widget.charId;
+    final avatarName = card?.name ?? widget.chatName ?? '';
+    final showAvatar =
+        !_isGroup && avatarId.trim().isNotEmpty && avatarName.trim().isNotEmpty;
     const radius = BorderRadius.all(Radius.circular(22));
     Widget circle({
       required Widget icon,
@@ -5548,14 +5682,15 @@ class _ChatScreenState extends State<ChatScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (_isGroup)
+                          // 群聊图标在群定义读出来之前就能显示。
                           Icon(Icons.groups_outlined, size: 28, color: onGlass)
-                        else if (card != null)
+                        else if (showAvatar)
                           GestureDetector(
                             onTap: _editCharacter,
                             behavior: HitTestBehavior.opaque,
                             child: CharacterAvatar(
-                              id: card.id,
-                              name: card.name,
+                              id: avatarId,
+                              name: avatarName,
                               size: 30,
                             ),
                           ),

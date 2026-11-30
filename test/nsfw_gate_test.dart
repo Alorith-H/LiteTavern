@@ -14,17 +14,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// - 设置 → 帮助与关于 底部连点版本号 5 下解锁，开关才出现在「角色卡市场」。
 
 Widget _host(Widget child) => MaterialApp(
-      theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
-      home: Scaffold(body: child),
-    );
+  theme: ThemeData(useMaterial3: true, brightness: Brightness.dark),
+  home: Scaffold(body: child),
+);
 
 void main() {
   setUp(() async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     await AppSettings.init();
-    Storage.initForTest(
-      Directory.systemTemp.createTempSync('lt_nsfw_gate_'),
-    );
+    Storage.initForTest(Directory.systemTemp.createTempSync('lt_nsfw_gate_'));
   });
 
   group('AppSettings 门控', () {
@@ -86,7 +84,27 @@ void main() {
     });
   });
 
-  group('设置页隐藏入口', () {    testWidgets('未解锁时「角色卡市场」没有开关，只有中性说明', (tester) async {
+  /// 帮助页里连点页脚版本号 5 下（3 秒窗口内）。
+  Future<void> tapVersionFiveTimes(WidgetTester tester, Finder version) async {
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(version);
+      await tester.pump(const Duration(milliseconds: 120));
+    }
+  }
+
+  Future<Finder> scrollToVersion(WidgetTester tester) async {
+    final version = find.textContaining('LiteTavern v');
+    await tester.scrollUntilVisible(
+      version,
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    return version;
+  }
+
+  group('设置页隐藏入口', () {
+    testWidgets('未解锁时「角色卡市场」没有开关，只有中性说明', (tester) async {
       await tester.pumpWidget(
         _host(const SettingsScreen(section: SettingsSection.market)),
       );
@@ -103,13 +121,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 版本号在「帮助与关于」页脚，需要滚到底部才能点到。
-      final version = find.textContaining('LiteTavern v');
-      await tester.scrollUntilVisible(
-        version,
-        300,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
+      final version = await scrollToVersion(tester);
       expect(version, findsOneWidget);
 
       // 前 4 下不解锁
@@ -123,6 +135,56 @@ void main() {
       await tester.pump();
       expect(AppSettings.nsfwUnlocked, isTrue);
       expect(find.text('已解锁。'), findsOneWidget);
+    });
+
+    testWidgets('已解锁时再连点 5 下隐藏，showNsfw 归 false', (tester) async {
+      AppSettings.nsfwUnlocked = true;
+      await tester.pumpWidget(
+        _host(const SettingsScreen(section: SettingsSection.help)),
+      );
+      await tester.pumpAndSettle();
+
+      final version = await scrollToVersion(tester);
+      await tapVersionFiveTimes(tester, version);
+      await tester.pump();
+
+      expect(AppSettings.nsfwUnlocked, isFalse);
+      expect(AppSettings.showNsfw, isFalse);
+      expect(find.text('已隐藏。'), findsOneWidget);
+      expect(find.text('已解锁。'), findsNothing);
+    });
+
+    testWidgets('隐藏会清掉已打开的存储值；再解锁仍是关闭，市场开关 OFF', (tester) async {
+      AppSettings.nsfwUnlocked = true;
+      AppSettings.showNsfw = true; // 用户之前主动打开过
+      expect(AppSettings.showNsfw, isTrue);
+
+      await tester.pumpWidget(
+        _host(const SettingsScreen(section: SettingsSection.help)),
+      );
+      await tester.pumpAndSettle();
+      final version = await scrollToVersion(tester);
+
+      // 第一次 5 下：隐藏，并把存储里的 showNsfw 清成 false。
+      await tapVersionFiveTimes(tester, version);
+      await tester.pump();
+      expect(AppSettings.nsfwUnlocked, isFalse);
+      expect(AppSettings.showNsfw, isFalse);
+
+      // 第二次 5 下：重新解锁；之前打开的开关不能被恢复。
+      await tapVersionFiveTimes(tester, version);
+      await tester.pump();
+      expect(AppSettings.nsfwUnlocked, isTrue);
+      expect(AppSettings.showNsfw, isFalse);
+
+      // 市场页开关可见且是 OFF。
+      await tester.pumpWidget(
+        _host(const SettingsScreen(section: SettingsSection.market)),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('显示全部内容'), findsOneWidget);
+      final toggle = tester.widget<Switch>(find.byType(Switch).first);
+      expect(toggle.value, isFalse);
     });
 
     testWidgets('已解锁时市场页显示开关，切换写回设置', (tester) async {

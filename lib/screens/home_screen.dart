@@ -98,7 +98,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _openChat(CharacterCard card) async {
     await Navigator.of(context).push(
       buildChatRoute<void>(
-        builder: (_) => ChatScreen(charId: card.id),
+        // 首页已经知道角色名：带进聊天页，首帧标题 / 头像不用等 _load。
+        builder: (_) => ChatScreen(charId: card.id, chatName: card.name),
         convId: chatConvIdFor(charId: card.id),
       ),
     );
@@ -220,10 +221,10 @@ class _HomeScreenState extends State<HomeScreen> {
     await _reload();
   }
 
-  Future<void> _openGroupChat(String groupId) async {
+  Future<void> _openGroupChat(String groupId, {String? name}) async {
     await Navigator.of(context).push(
       buildChatRoute<void>(
-        builder: (_) => ChatScreen.group(groupId: groupId),
+        builder: (_) => ChatScreen.group(groupId: groupId, chatName: name),
         convId: chatConvIdFor(groupId: groupId),
       ),
     );
@@ -270,8 +271,10 @@ class _HomeScreenState extends State<HomeScreen> {
       MaterialPageRoute(builder: (_) => const CreateGroupScreen()),
     );
     if (id == null || !mounted) return;
-    // 创建成功直接进入新群聊
-    _openGroupChat(id);
+    // 创建成功直接进入新群聊；能读到群名就一起带上，少闪一帧标题。
+    final group = await Storage.loadGroup(id);
+    if (!mounted) return;
+    _openGroupChat(id, name: group?.name);
   }
 
   void _showActions(CharacterCard card) {
@@ -520,7 +523,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ? '${g.memberIds.length} 位成员'
         : '${g.memberIds.length} 位成员 · ${names.join('、')}';
     return InkWell(
-      onTap: () => _openGroupChat(g.id),
+      onTap: () => _openGroupChat(g.id, name: g.name),
       onLongPress: () => _deleteGroup(g),
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),

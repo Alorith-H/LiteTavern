@@ -45,6 +45,9 @@ final ValueNotifier<Color> themeSeedNotifier = ValueNotifier(kDefaultSeed);
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 场景 JPEG 在第一帧之前就开始解码并 pin 住（library 优先）；
+  // 不等 runApp，也不依赖 BuildContext。
+  unawaited(ChatBackgroundCache.instance.decodeBundled());
   _installErrorHandlers();
   await Storage.init();
   await AppSettings.init();
@@ -120,6 +123,8 @@ class _ChatBackgroundWarmupState extends State<_ChatBackgroundWarmup> {
   @override
   void initState() {
     super.initState();
+    // 立即无 context 解码（library 优先），不要等 post-frame。
+    unawaited(ChatBackgroundCache.instance.decodeBundled());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       unawaited(ChatBackgroundCache.instance.precacheBundled(context));

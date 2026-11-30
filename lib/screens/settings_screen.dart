@@ -1704,7 +1704,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
           behavior: HitTestBehavior.opaque,
           onTap: _onVersionTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
+            // 比正文稍大的透明命中区，方便连点；文字本身外观不变。
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 12),
             child: Text(
               'LiteTavern v$kInstalledVersion',
               style: TextStyle(
@@ -1719,16 +1720,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     ];
   }
 
-  /// 隐藏入口（v0.44.2）：3 秒内连点版本号 5 下，解锁「角色卡市场」的内容开关。
+  /// 隐藏入口（v0.44.2）：3 秒内连点版本号 5 下切换内容开关。
+  ///
+  /// 已解锁时再连点 5 下会隐藏：不仅把市场开关关回关闭，也清掉存储里的
+  /// 显示全部内容记录；下次解锁时开关是 OFF，市场只显示全年龄内容。
   void _onVersionTap() {
     if (!_unlockGate.tap()) return;
-    if (AppSettings.nsfwUnlocked) return;
+    final wasUnlocked = AppSettings.nsfwUnlocked;
+    final message = wasUnlocked ? '已隐藏。' : '已解锁。';
     setState(() {
-      AppSettings.nsfwUnlocked = true;
-      _showNsfw = AppSettings.showNsfw;
+      if (wasUnlocked) {
+        AppSettings.nsfwUnlocked = false;
+        AppSettings.showNsfw = false;
+        _showNsfw = false;
+      } else {
+        AppSettings.nsfwUnlocked = true;
+        _showNsfw = AppSettings.showNsfw;
+      }
     });
     ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: Text('已解锁。')));
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   /// 滑条上方标签行：名称 + 右侧数值（accent）。

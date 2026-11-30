@@ -8,7 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:litetavern/screens/chat_page_route.dart';
 import 'package:litetavern/services/advanced_rendering.dart';
 import 'package:litetavern/services/bubble_style.dart';
+import 'package:litetavern/models/chat_message.dart';
 import 'package:litetavern/services/chat_background_cache.dart';
+import 'package:litetavern/services/chat_reveal.dart';
+import 'package:litetavern/services/chat_visit_cache.dart';
 import 'package:litetavern/services/chat_layout.dart';
 import 'package:litetavern/services/custom_themes.dart';
 import 'package:litetavern/services/html_bubble_renderer.dart';
@@ -26,6 +29,7 @@ void main() {
     tmp = Directory.systemTemp.createTempSync('litetavern_v50_display_');
     Storage.initForTest(tmp);
     ChatBackgroundCache.instance.clear();
+    ChatVisitCache.instance.clear();
     HtmlBubbleRenderer.clearHeightCache();
   });
 
@@ -677,6 +681,138 @@ void main() {
         isNull,
       );
       expect(AdvancedRendering.singleHttpLink('没有链接'), isNull);
+    });
+  });
+
+  group('聊天首帧消息快照', () {
+    ChatMessage message(String text) =>
+        ChatMessage(role: 'assistant', content: text, timestamp: text.hashCode);
+
+    test('remember / read 返回副本，空缓存返回 null', () {
+      final cache = ChatVisitCache.instance;
+      expect(cache.read('chat-a'), isNull);
+
+      cache.remember('chat-a', [message('第一帧')]);
+      final first = cache.read('chat-a');
+      expect(first, isNotNull);
+      expect(first!.single.content, '第一帧');
+
+      // 读出来的是副本：调用方修改不会污染缓存。
+      first.add(message('本地追加'));
+      expect(cache.read('chat-a')!.length, 1);
+    });
+
+    test('最多 48 段，超过后淘汰最早记住的聊天', () {
+      final cache = ChatVisitCache.instance;
+      for (var i = 0; i <= ChatVisitCache.maxChats; i++) {
+        cache.remember('chat-$i', [message('消息 $i')]);
+      }
+      expect(cache.length, ChatVisitCache.maxChats);
+      expect(cache.read('chat-0'), isNull);
+      expect(cache.read('chat-1'), isNotNull);
+      expect(cache.read('chat-${ChatVisitCache.maxChats}'), isNotNull);
+    });
+
+    test('remember 空列表会清掉旧快照，不会在清空对话后闪旧消息', () {
+      final cache = ChatVisitCache.instance;
+      cache.remember('chat-b', [message('旧消息')]);
+      expect(cache.read('chat-b'), isNotNull);
+
+      cache.remember('chat-b', const <ChatMessage>[]);
+      expect(cache.read('chat-b'), isNull);
+      expect(cache.length, 0);
+    });
+
+    test('clear 清空所有快照，测试之间互不影响', () {
+      final cache = ChatVisitCache.instance;
+      cache.remember('chat-c', [message('一')]);
+      cache.remember('chat-d', [message('二')]);
+      expect(cache.length, 2);
+
+      cache.clear();
+      expect(cache.length, 0);
+      expect(cache.read('chat-c'), isNull);
+      expect(cache.read('chat-d'), isNull);
+    });
+  });
+
+  group('场景图提前解码', () {
+    test('pin 住的 ui.Image 可被读出，clear 后释放', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      const asset = ChatBackgroundCache.defaultBundledAsset;
+      final image = await _makeImage();
+      cache.pinDecodedForTest(asset, image);
+      expect(cache.decodedImageFor(asset), same(image));
+      expect(
+        cache.decodedImageForBackground(cache.defaultBackground),
+        same(image),
+      );
+
+      cache.clear();
+      expect(cache.decodedImageFor(asset), isNull);
+      expect(cache.decodedImageForBackground(cache.defaultBackground), isNull);
+    });
+  });
+
+  group('首页入口带聊天名', () {
+    test('HomeScreen 推送 ChatScreen 时传入已知角色名 / 群名', () {
+      final source = File('lib/screens/home_screen.dart').readAsStringSync();
+      expect(
+        source,
+        contains('ChatScreen(charId: card.id, chatName: card.name)'),
+      );
+      expect(
+        source,
+        contains('ChatScreen.group(groupId: groupId, chatName: name)'),
+      );
+      expect(source, contains('_openGroupChat(g.id, name: g.name)'));
+    });
+  });
+
+  group('聊天列表首帧显示判定', () {
+    ChatMessage msg(String text, {int ts = 1, String role = 'assistant'}) =>
+        ChatMessage(role: role, content: text, timestamp: ts);
+
+    test('空列表且仍在加载时不能锁定初始定位', () {
+      expect(canLockInitialLocate(hasMessages: false, loading: true), isFalse);
+      expect(canLockInitialLocate(hasMessages: true, loading: true), isTrue);
+      expect(canLockInitialLocate(hasMessages: false, loading: false), isTrue);
+    });
+
+    test('已显示且内容没变则不必重新隐藏；未显示或内容变了要重启', () {
+      expect(
+        shouldRestartInitialReveal(revealed: true, contentChanged: false),
+        isFalse,
+      );
+      expect(
+        shouldRestartInitialReveal(revealed: false, contentChanged: false),
+        isTrue,
+      );
+      expect(
+        shouldRestartInitialReveal(revealed: true, contentChanged: true),
+        isTrue,
+      );
+    });
+
+    test('消息列表比较：条数 / 时间戳 / 角色 / 正文 / 发言者', () {
+      final a = [msg('你好', ts: 1), msg('我是用户', ts: 2, role: 'user')];
+      expect(chatMessageListsDiffer(a, List.of(a)), isFalse);
+      expect(chatMessageListsDiffer(a, [a[0]]), isTrue);
+      expect(
+        chatMessageListsDiffer(a, [
+          msg('你好', ts: 1),
+          msg('变了', ts: 2, role: 'user'),
+        ]),
+        isTrue,
+      );
+      expect(
+        chatMessageListsDiffer(a, [
+          msg('你好', ts: 1),
+          msg('我是用户', ts: 99, role: 'user'),
+        ]),
+        isTrue,
+      );
     });
   });
 
