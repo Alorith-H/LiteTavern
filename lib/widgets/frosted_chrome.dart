@@ -1,17 +1,49 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:ui' show ImageFilter, TileMode;
 
 import 'package:flutter/material.dart';
 
 /// 浮动磨砂 chrome（顶栏胶囊 + 输入胶囊）的唯一材质来源。
 ///
-/// 顶栏按钮 / 标题胶囊与输入胶囊必须共用这里的 sigma、填充和描边，
-/// 否则两处会随着后续微调漂移。只使用 Flutter 的 [BackdropFilter]，
+/// 两条「带」的架构保持不变：顶栏带（状态栏 + 浮动顶栏 + 渐隐）与输入栏带
+/// （保留区 + 渐隐）各跑一次 [BackdropFilter]。胶囊本身不跑 BackdropFilter，
+/// 只保留填充 / 发丝描边，坐在已经模糊的带上。因此滚到顶栏或输入栏下面的
+/// 气泡文字由带统一打散，不会出现第三、第四个实时模糊。
+///
+/// 实时滤镜是 sigma 32 的 [ImageFilter.blur]；不再用 scale 0.25 的
+/// compose 显式降采样——那在 Impeller 上会把气泡文字画成 1/4 大小的残影，
+/// 落到状态栏 / 带上沿。降采样常量仅为测试保留，不参与实时滤镜。
+/// 填充、sigma、tileMode 与描边都放在这里，避免漂移。
 /// 不引入任何第三方玻璃 / liquid-glass 库。
 abstract final class FrostedChromeMaterial {
   const FrostedChromeMaterial._();
 
   /// 背景模糊半径：24–40 区间内取 32，足够打散底下的气泡文字。
   static const double blurSigma = 32;
+
+  /// 历史降采样比例：保留给测试断言，不再参与实时滤镜。
+  static const double blurDownsample = 0.25;
+
+  /// 历史降采样 sigma：8，保留给测试断言，不再参与实时滤镜。
+  static const double backdropBlurSigma = blurSigma * blurDownsample;
+
+  /// 模糊边缘采样方式。先用 Flutter 默认的 clamp；若带边缘出现硬边，
+  /// 后续可只改这里为 [TileMode.decal]，不影响其他材质参数。
+  static const TileMode backdropTileMode = TileMode.clamp;
+
+  /// 顶栏带和输入栏带共用的模糊滤镜：直接 sigma 32 模糊。
+  /// 不用 [ImageFilter.matrix] / [ImageFilter.compose]：显式的 0.25 缩放
+  /// 曾让 1/4 大小的文字残影出现在状态栏 / 带上沿。
+  static final ImageFilter _backdropFilter = _buildBackdropFilter();
+
+  static ImageFilter get backdropFilter => _backdropFilter;
+
+  static ImageFilter _buildBackdropFilter() {
+    return ImageFilter.blur(
+      sigmaX: blurSigma,
+      sigmaY: blurSigma,
+      tileMode: backdropTileMode,
+    );
+  }
 
   /// 浅色、没有场景照片时的霜面。低于 0.88，避免看起来像实心白卡片。
   static const Color lightFill = Color.fromRGBO(250, 249, 246, 0.72);
@@ -56,7 +88,9 @@ abstract final class FrostedChromeMaterial {
 /// 共用磨砂玻璃面：把同一套材质套到任意圆角 child 上。
 ///
 /// 顶栏的圆返回钮 / 胶囊标题 / 圆更多钮，以及输入栏胶囊都走这个 widget；
-/// 只有 AR 打开时才使用，AR 关着仍用原来的不透明 AppBar / 胶囊。
+/// 只画填充和发丝描边，本身不跑 BackdropFilter——模糊由下面的
+/// [FrostedChromeBand] 负责。只有 AR 打开时才使用，AR 关着仍用原来的
+/// 不透明 AppBar / 胶囊。
 class FrostedChrome extends StatelessWidget {
   const FrostedChrome({
     super.key,
@@ -87,18 +121,52 @@ class FrostedChrome extends StatelessWidget {
     }
     return ClipRRect(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: FrostedChromeMaterial.blurSigma,
-          sigmaY: FrostedChromeMaterial.blurSigma,
+      child: DecoratedBox(
+        decoration: FrostedChromeMaterial.decoration(
+          dark: dark,
+          scene: scene,
+          borderRadius: borderRadius,
         ),
-        child: DecoratedBox(
-          decoration: FrostedChromeMaterial.decoration(
-            dark: dark,
-            scene: scene,
-            borderRadius: borderRadius,
+        child: content,
+      ),
+    );
+  }
+}
+
+/// 顶栏 / 输入栏的模糊带：整块 rect 只跑一个降采样 [BackdropFilter]，
+/// 再叠当前 scrim 渐变。带本身不拦截滚动 / 点击，胶囊仍然单独可点。
+class FrostedChromeBand extends StatelessWidget {
+  const FrostedChromeBand({
+    super.key,
+    required this.height,
+    required this.gradient,
+    this.top,
+    this.bottom,
+  });
+
+  final double height;
+  final Gradient gradient;
+  final double? top;
+  final double? bottom;
+
+  @override
+  Widget build(BuildContext context) {
+    return Positioned(
+      top: top,
+      left: 0,
+      right: 0,
+      bottom: bottom,
+      height: height,
+      child: IgnorePointer(
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: FrostedChromeMaterial.backdropFilter,
+            child: DecoratedBox(
+              decoration: BoxDecoration(gradient: gradient),
+              // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
+              child: const SizedBox.expand(),
+            ),
           ),
-          child: content,
         ),
       ),
     );

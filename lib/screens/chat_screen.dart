@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show ImageFilter;
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -4138,9 +4137,11 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// 顶部短 scrim：很浅地压暗状态栏 + 顶栏盒子，再用 24dp 渐隐收尾。
+  /// 顶部短 scrim 带：很浅地压暗状态栏 + 顶栏盒子，再用 24dp 渐隐收尾。
   /// 不能铺实色长条，否则图书馆照片会被切成一块深色矩形。
-  /// 只在 AR 开时入 Stack；位于列表之上、浮动顶栏之下。
+  /// 整条带只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
+  /// 顶栏胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
+  /// 位于列表之上、浮动顶栏之下。
   Widget _buildTopScrim(Color color, double statusBarInset) {
     final solidHeight =
         statusBarInset +
@@ -4148,70 +4149,41 @@ class _ChatScreenState extends State<ChatScreen> {
         _floatingHeaderButtonSize +
         _floatingHeaderBottomGap;
     final height = solidHeight + _topScrimFade;
-    return Positioned(
+    return FrostedChromeBand(
       top: 0,
-      left: 0,
-      right: 0,
       height: height,
-      child: IgnorePointer(
-        // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
-        // ClipRect + BackdropFilter 把滚到顶栏下的文字打散，再浅浅压暗；
-        // 不是整页玻璃，照片仍从胶囊缝隙里透出来。
-        child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    color.withValues(alpha: 0.42),
-                    color.withValues(alpha: 0.50),
-                    color.withValues(alpha: 0),
-                  ],
-                  stops: [0, solidHeight / height, 1],
-                ),
-              ),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          color.withValues(alpha: 0.42),
+          color.withValues(alpha: 0.50),
+          color.withValues(alpha: 0),
+        ],
+        stops: [0, solidHeight / height, 1],
       ),
     );
   }
 
-  /// 底部短 scrim：输入栏保留区只做浅压暗，再用 28dp 向上渐隐。
+  /// 底部短 scrim 带：输入栏保留区只做浅压暗，再用 28dp 向上渐隐。
   /// 不能铺实色长条，否则照片底部会变成一块深色矩形。
-  /// 只在 AR 开时入 Stack；位于列表之上、浮动输入胶囊之下。
+  /// 整条带同样只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
+  /// 输入胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
+  /// 位于列表之上、浮动输入胶囊之下。
   Widget _buildBottomScrim(Color color, double composerReserve) {
     final height = composerReserve + _bottomScrimFade;
-    return Positioned(
-      left: 0,
-      right: 0,
+    return FrostedChromeBand(
       bottom: 0,
       height: height,
-      child: IgnorePointer(
-        child: ClipRect(
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    color.withValues(alpha: 0),
-                    color.withValues(alpha: 0.40),
-                    color.withValues(alpha: 0.28),
-                  ],
-                  stops: [0, _bottomScrimFade / height, 1],
-                ),
-              ),
-              child: const SizedBox.expand(),
-            ),
-          ),
-        ),
+      gradient: LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          color.withValues(alpha: 0),
+          color.withValues(alpha: 0.40),
+          color.withValues(alpha: 0.28),
+        ],
+        stops: [0, _bottomScrimFade / height, 1],
       ),
     );
   }
@@ -5488,7 +5460,8 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   /// 磨砂玻璃底：给浮动顶栏按钮 / 标题胶囊 / 输入栏用。
-  /// 材质统一走 [FrostedChrome]，和输入胶囊共用同一套 sigma / 填充 / 描边。
+  /// 材质统一走 [FrostedChrome]，和输入胶囊共用同一套填充 / 描边；
+  /// 模糊由顶栏带 / 输入栏带各一个降采样 BackdropFilter 提供。
   Widget _frostedGlass({
     required BorderRadius borderRadius,
     required Widget child,

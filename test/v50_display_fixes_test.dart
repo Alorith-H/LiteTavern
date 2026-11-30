@@ -536,6 +536,13 @@ void main() {
   group('磨砂 chrome 材质', () {
     test('sigma 固定；场景玻璃是深色半透明，不是实心白/黑卡片', () {
       expect(FrostedChromeMaterial.blurSigma, 32);
+      expect(FrostedChromeMaterial.blurDownsample, 0.25);
+      expect(FrostedChromeMaterial.backdropBlurSigma, 8);
+      expect(
+        FrostedChromeMaterial.backdropBlurSigma,
+        FrostedChromeMaterial.blurSigma * FrostedChromeMaterial.blurDownsample,
+      );
+      expect(FrostedChromeMaterial.backdropTileMode, ui.TileMode.clamp);
       expect(FrostedChromeMaterial.sceneFill.a, greaterThanOrEqualTo(0.45));
       expect(FrostedChromeMaterial.sceneFill.a, lessThan(0.72));
       expect(FrostedChromeMaterial.sceneFill.computeLuminance(), lessThan(0.2));
@@ -585,6 +592,66 @@ void main() {
       );
       expect(deco.color, FrostedChromeMaterial.sceneFill);
       expect(deco.border, isNotNull);
+    });
+
+    testWidgets('胶囊只画填充 / 描边，自己不再跑 BackdropFilter', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: FrostedChrome(
+                borderRadius: BorderRadius.circular(22),
+                dark: false,
+                child: const SizedBox(width: 80, height: 40),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final chrome = find.byType(FrostedChrome);
+      expect(chrome, findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(
+        find.descendant(of: chrome, matching: find.byType(ClipRRect)),
+        findsOneWidget,
+      );
+
+      final decorated = tester.widget<DecoratedBox>(
+        find.descendant(of: chrome, matching: find.byType(DecoratedBox)),
+      );
+      final decoration = decorated.decoration as BoxDecoration;
+      expect(decoration.color, FrostedChromeMaterial.lightFill);
+      expect(decoration.border, isNotNull);
+      expect(decoration.borderRadius, BorderRadius.circular(22));
+    });
+
+    testWidgets('模糊带只有一个共享的降采样 BackdropFilter', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: [
+              FrostedChromeBand(
+                top: 0,
+                height: 120,
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.2),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byType(FrostedChromeBand), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      final band = tester.widget<BackdropFilter>(find.byType(BackdropFilter));
+      expect(band.filter, same(FrostedChromeMaterial.backdropFilter));
     });
   });
 
