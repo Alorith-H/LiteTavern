@@ -15,10 +15,14 @@ class RichMessageText extends StatelessWidget {
     required this.style,
     this.showCaret = false,
     this.caretColor,
+    this.accentColor,
   });
 
   final String text;
   final TextStyle style;
+
+  /// 「对话高亮」等主题的强调色：加粗 / 台词 / 动作 / 链接 / 列表标记用它。
+  final Color? accentColor;
 
   /// 流式生成时在末尾显示闪烁光标。
   final bool showCaret;
@@ -35,12 +39,9 @@ class RichMessageText extends StatelessWidget {
       if (i > 0) children.add(const SizedBox(height: 6));
       final block = blocks[i];
       final isLast = i == blocks.length - 1;
-      children.add(_buildBlock(
-        context,
-        scheme,
-        block,
-        withCaret: showCaret && isLast,
-      ));
+      children.add(
+        _buildBlock(context, scheme, block, withCaret: showCaret && isLast),
+      );
     }
 
     return Column(
@@ -70,8 +71,10 @@ class RichMessageText extends StatelessWidget {
           fontWeight: FontWeight.w700,
           height: 1.35,
         );
-        return _withCaret(_rich(context, scheme, block.spans, headingStyle),
-            withCaret);
+        return _withCaret(
+          _rich(context, scheme, block.spans, headingStyle),
+          withCaret,
+        );
       case RichBlockType.codeBlock:
         return _withCaret(
           Container(
@@ -104,7 +107,7 @@ class RichMessageText extends StatelessWidget {
             decoration: BoxDecoration(
               border: Border(
                 left: BorderSide(
-                  color: scheme.primary.withValues(alpha: 0.5),
+                  color: (accentColor ?? scheme.primary).withValues(alpha: 0.5),
                   width: 3,
                 ),
               ),
@@ -127,8 +130,13 @@ class RichMessageText extends StatelessWidget {
               children: [
                 SizedBox(
                   width: 18,
-                  child: Text('•',
-                      style: base.copyWith(color: scheme.primary, height: 1.5)),
+                  child: Text(
+                    '•',
+                    style: base.copyWith(
+                      color: accentColor ?? scheme.primary,
+                      height: 1.5,
+                    ),
+                  ),
                 ),
                 Expanded(child: _rich(context, scheme, block.spans, base)),
               ],
@@ -147,7 +155,10 @@ class RichMessageText extends StatelessWidget {
                   width: 24,
                   child: Text(
                     '${block.prefix}.',
-                    style: base.copyWith(color: scheme.primary, height: 1.5),
+                    style: base.copyWith(
+                      color: accentColor ?? scheme.primary,
+                      height: 1.5,
+                    ),
                   ),
                 ),
                 Expanded(child: _rich(context, scheme, block.spans, base)),
@@ -185,12 +196,9 @@ class RichMessageText extends StatelessWidget {
                   children: [
                     for (final cell in block.rows[r])
                       Expanded(
-                        child: _rich(
-                          context,
-                          scheme,
-                          [r == 0 ? cell.withText(cell.text).boldCopy() : cell],
-                          cellStyle,
-                        ),
+                        child: _rich(context, scheme, [
+                          r == 0 ? cell.withText(cell.text).boldCopy() : cell,
+                        ], cellStyle),
                       ),
                   ],
                 ),
@@ -244,19 +252,32 @@ class RichMessageText extends StatelessWidget {
           ? TextDecoration.lineThrough
           : (span.url != null ? TextDecoration.underline : null),
     );
-    if (span.dialogue) style = style.copyWith(color: scheme.primary);
-    if (span.italic) style = style.copyWith(color: scheme.onSurfaceVariant);
+    if (span.bold && accentColor != null) {
+      style = style.copyWith(color: accentColor);
+    }
+    if (span.dialogue) {
+      style = style.copyWith(color: accentColor ?? scheme.primary);
+    }
+    if (span.italic) {
+      style = style.copyWith(color: accentColor ?? scheme.onSurfaceVariant);
+    }
     if (span.code) {
+      final textColor = style.color ?? base.color ?? scheme.onSurface;
+      final lightText = textColor.computeLuminance() > 0.5;
       style = style.copyWith(
         fontFamily: 'monospace',
         fontSize: (base.fontSize ?? 15) - 1,
-        backgroundColor: scheme.surfaceContainerHighest,
+        // 浅色文字（深色场景气泡）用黑色半透明底，避免 pale-on-pale；
+        // 深色文字沿用原来的浅色代码底，AR 关 / 浅色气泡外观不变。
+        backgroundColor: lightText
+            ? const Color(0x59000000)
+            : scheme.surfaceContainerHighest,
       );
     }
     TapGestureRecognizer? recognizer;
     if (span.url != null) {
       final url = span.url!;
-      style = style.copyWith(color: scheme.primary);
+      style = style.copyWith(color: accentColor ?? scheme.primary);
       recognizer = TapGestureRecognizer()
         ..onTap = () => openExternalLink(context, url, title: '链接');
     }

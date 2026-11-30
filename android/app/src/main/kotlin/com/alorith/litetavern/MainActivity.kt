@@ -17,10 +17,13 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private val installerChannel = "litetavern/installer"
     private val speech = SpeechBridge(this)
+    private val htmlBubbleCapture = HtmlBubbleCaptureBridge(this)
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         speech.attach(flutterEngine.dartExecutor.binaryMessenger)
+        // HTML 气泡在原生隐藏 WebView 里截图，不再往聊天页 Stack 塞 platform view。
+        htmlBubbleCapture.attach(flutterEngine.dartExecutor.binaryMessenger)
         // 权限 / 系统 UI 结果通过 ActivityAware 监听器送达，避免只依赖
         // FlutterActivity.onRequestPermissionsResult 时结果丢失。
         flutterEngine.plugins.add(SpeechPlugin(speech))
@@ -95,6 +98,11 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         speech.onActivityResult(requestCode, resultCode, data)
+    }
+
+    override fun onDestroy() {
+        htmlBubbleCapture.dispose()
+        super.onDestroy()
     }
 
     /** 是否已允许本应用安装 APK（Android 8.0+ 需要用户在设置里打开一次）。 */

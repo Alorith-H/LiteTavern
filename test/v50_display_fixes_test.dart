@@ -1,0 +1,575 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:litetavern/services/advanced_rendering.dart';
+import 'package:litetavern/services/bubble_style.dart';
+import 'package:litetavern/services/chat_background_cache.dart';
+import 'package:litetavern/services/chat_layout.dart';
+import 'package:litetavern/services/custom_themes.dart';
+import 'package:litetavern/services/html_bubble_renderer.dart';
+import 'package:litetavern/services/storage.dart';
+import 'package:litetavern/widgets/rich_message_text.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory tmp;
+
+  setUp(() async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+    await AppSettings.init();
+    tmp = Directory.systemTemp.createTempSync('litetavern_v50_display_');
+    Storage.initForTest(tmp);
+    ChatBackgroundCache.instance.clear();
+    HtmlBubbleRenderer.clearHeightCache();
+  });
+
+  tearDown(() {
+    HtmlBubbleImageCache.instance.clear();
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+  });
+
+  const sceneTheme = CustomTheme(
+    id: 'builtin_bg_library',
+    name: '图书馆',
+    customCss: CustomThemeStore.sceneBubbleCss,
+    background: 'background.jpg',
+    bundledAsset: 'assets/chat_backgrounds/library.jpg',
+    builtIn: true,
+  );
+
+  group('消息渲染路径', () {
+    test('纯文本 + 场景主题走 Flutter，不再创建 WebView', () {
+      expect(
+        decideMessageRenderPath(
+          text: '普通一句话\n第二行',
+          advancedRenderingEnabled: true,
+          isUser: false,
+          streamingLast: false,
+          theme: sceneTheme,
+        ),
+        MessageRenderPath.flutter,
+      );
+    });
+
+    test('真实 HTML 走图片路径；流式末条仍走 Flutter 富文本', () {
+      const html = '<span style="color:red">红色</span>';
+      expect(
+        decideMessageRenderPath(
+          text: html,
+          advancedRenderingEnabled: true,
+          isUser: false,
+          streamingLast: false,
+          theme: sceneTheme,
+        ),
+        MessageRenderPath.renderedHtml,
+      );
+      expect(
+        decideMessageRenderPath(
+          text: html,
+          advancedRenderingEnabled: true,
+          isUser: false,
+          streamingLast: true,
+          theme: sceneTheme,
+        ),
+        MessageRenderPath.flutter,
+      );
+    });
+
+    test('用户 CSS 写了 .lt-message → 图片；只写页面背景 → Flutter', () {
+      const custom = CustomTheme(
+        id: 'user_custom',
+        name: '自定义',
+        customCss: '.lt-message { border-radius: 2px; }',
+      );
+      const pageOnly = CustomTheme(
+        id: 'user_page',
+        name: '只画背景',
+        customCss: 'html.lt-chat-bg { background: #123456; }',
+      );
+      expect(
+        decideMessageRenderPath(
+          text: '普通一句话',
+          advancedRenderingEnabled: true,
+          isUser: true,
+          streamingLast: false,
+          theme: custom,
+        ),
+        MessageRenderPath.renderedHtml,
+      );
+      expect(
+        decideMessageRenderPath(
+          text: '普通一句话',
+          advancedRenderingEnabled: true,
+          isUser: true,
+          streamingLast: false,
+          theme: pageOnly,
+        ),
+        MessageRenderPath.flutter,
+      );
+    });
+
+    test('AR 关着时永远走 v0.47 Flutter 气泡', () {
+      expect(
+        decideMessageRenderPath(
+          text: '<p>段落</p>',
+          advancedRenderingEnabled: false,
+          isUser: false,
+          streamingLast: false,
+          theme: sceneTheme,
+        ),
+        MessageRenderPath.flutter,
+      );
+    });
+  });
+
+  group('FlutterBubbleStyle 数值', () {
+    const light = ColorScheme.light(
+      primary: Color(0xFF9C27B0),
+      surface: Color(0xFFFFFFFF),
+      onSurface: Color(0xFF1C1B19),
+      outline: Color(0xFF888888),
+    );
+    const dark = ColorScheme.dark(
+      primary: Color(0xFF9C27B0),
+      surface: Color(0xFF1E1C1A),
+      onSurface: Color(0xFFEDEAE4),
+      outline: Color(0xFF555555),
+    );
+
+    FlutterBubbleStyle resolve(
+      CustomTheme? theme, {
+      required bool isUser,
+      ColorScheme scheme = light,
+      Brightness brightness = Brightness.light,
+      bool hasBackground = true,
+      bool darkBackdrop = true,
+      ChatLayout layout = ChatLayout.bubble,
+    }) => FlutterBubbleStyle.resolve(
+      theme: theme,
+      isUser: isUser,
+      scheme: scheme,
+      brightness: brightness,
+      advancedRenderingEnabled: true,
+      layout: layout,
+      hasBackground: hasBackground,
+      fontSize: 15,
+      darkBackdrop: darkBackdrop,
+    );
+
+    test('场景主题：10×14、用户 primary 42%、助手深色 62% + 白 14% 描边', () {
+      final user = resolve(sceneTheme, isUser: true);
+      expect(
+        user.padding,
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      );
+      expect(user.background, light.primary.withValues(alpha: 0.42));
+      expect(user.border, isNull);
+      expect(
+        user.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+          bottomLeft: Radius.circular(16),
+          bottomRight: Radius.circular(4),
+        ),
+      );
+
+      final assistant = resolve(sceneTheme, isUser: false);
+      expect(assistant.background, const Color(0x9E100E12));
+      expect(assistant.border!.top.color, const Color(0x24FFFFFF));
+      expect(assistant.border!.top.width, 1);
+      expect(
+        assistant.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+          bottomLeft: Radius.circular(4),
+          bottomRight: Radius.circular(16),
+        ),
+      );
+      // 背景是深色场景图时，浅色主题也用浅色文字。
+      expect(assistant.textColor, const Color(0xFFEDEAE4));
+    });
+
+    test('清爽气泡：13×18、20 圆角、1.8 行高、40% / 48% wash', () {
+      final fresh = CustomThemeStore.builtinById('builtin_fresh')!;
+      final user = resolve(fresh, isUser: true);
+      expect(
+        user.padding,
+        const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+      );
+      expect(user.background, light.primary.withValues(alpha: 0.40));
+      expect(user.height, 1.8);
+      expect(
+        user.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(20),
+          topRight: Radius.circular(20),
+          bottomLeft: Radius.circular(20),
+          bottomRight: Radius.circular(6),
+        ),
+      );
+
+      final assistant = resolve(fresh, isUser: false);
+      expect(assistant.background, light.surface.withValues(alpha: 0.48));
+      expect(assistant.border!.top.color, const Color(0x21FFFFFF));
+      expect(
+        assistant.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(20),
+          topRight: Radius.circular(20),
+          bottomLeft: Radius.circular(6),
+          bottomRight: Radius.circular(20),
+        ),
+      );
+    });
+
+    test('小说：无填充无描边、2×4、1.95 行高、用户 500 / 助手 400', () {
+      final novel = CustomThemeStore.builtinById('builtin_novel')!;
+      final user = resolve(novel, isUser: true, hasBackground: false);
+      expect(user.background, isNull);
+      expect(user.border, isNull);
+      expect(user.borderRadius, BorderRadius.zero);
+      expect(
+        user.padding,
+        const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      );
+      expect(user.height, 1.95);
+      expect(user.fontWeight, FontWeight.w500);
+      expect(
+        user.textColor,
+        Color.alphaBlend(
+          light.primary.withValues(alpha: 0.42),
+          light.onSurface,
+        ),
+      );
+      expect(user.pageWash, FlutterBubbleStyle.novelPageWash);
+
+      final assistant = resolve(novel, isUser: false, hasBackground: false);
+      expect(assistant.fontWeight, FontWeight.w400);
+      expect(assistant.textColor, light.onSurface);
+    });
+
+    test('对话高亮：38% / 12% 强调色，48% 描边，明暗 accent', () {
+      final highlight = CustomThemeStore.builtinById('builtin_highlight')!;
+      final user = resolve(highlight, isUser: true);
+      expect(user.background, const Color(0xFF7B2FA8).withValues(alpha: 0.38));
+      expect(user.accentColor, const Color(0xFF7B2FA8));
+      expect(
+        user.padding,
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      );
+
+      final assistant = resolve(highlight, isUser: false);
+      expect(
+        assistant.background,
+        const Color(0xFF7B2FA8).withValues(alpha: 0.12),
+      );
+      expect(
+        assistant.border!.top.color,
+        const Color(0xFF7B2FA8).withValues(alpha: 0.48),
+      );
+
+      final darkAssistant = resolve(
+        highlight,
+        isUser: false,
+        scheme: dark,
+        brightness: Brightness.dark,
+      );
+      expect(darkAssistant.accentColor, const Color(0xFFD7A6FF));
+      expect(
+        darkAssistant.background,
+        const Color(0xFFD7A6FF).withValues(alpha: 0.12),
+      );
+    });
+
+    test('无主题：v0.47 原生 user primary 10% / assistant surface + outline', () {
+      final user = resolve(null, isUser: true);
+      expect(user.background, light.primary.withValues(alpha: 0.10));
+      expect(user.border, isNull);
+      expect(
+        user.padding,
+        const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      );
+      expect(
+        user.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+          bottomLeft: Radius.circular(16),
+          bottomRight: Radius.circular(4),
+        ),
+      );
+
+      final assistant = resolve(null, isUser: false);
+      expect(assistant.background, light.surface);
+      expect(assistant.border!.top.color, light.outline);
+      expect(
+        assistant.borderRadius,
+        const BorderRadius.only(
+          topLeft: Radius.circular(16),
+          topRight: Radius.circular(16),
+          bottomLeft: Radius.circular(4),
+          bottomRight: Radius.circular(16),
+        ),
+      );
+    });
+  });
+
+  group('HTML 图片缓存', () {
+    String key({double width = 220, String css = '.a'}) =>
+        HtmlBubbleRenderer.imageCacheKey(
+          stableMessageId: 'ts|assistant|0|abc',
+          width: width,
+          fontSize: 15,
+          css: css,
+          richTextCss: '',
+          role: 'assistant',
+          brightness: Brightness.dark,
+          hasBackground: true,
+        );
+
+    test('宽度 / 主题 CSS 变化会换 key', () {
+      expect(key(width: 220), isNot(key(width: 240)));
+      expect(key(css: '.a'), isNot(key(css: '.b')));
+      expect(key(), key());
+    });
+
+    test('LRU 淘汰最久未用的一张并 dispose，命中会刷新顺序', () async {
+      final cache = HtmlBubbleImageCache(maxEntries: 2);
+      final first = await _makeImage();
+      final second = await _makeImage();
+      final third = await _makeImage();
+      cache.put('a', first, height: 30);
+      cache.put('b', second, height: 40);
+      // 命中 a，让 b 成为最久未用。
+      expect(cache.get('a'), isNotNull);
+      cache.put('c', third, height: 50);
+      expect(cache.contains('a'), isTrue);
+      expect(cache.contains('b'), isFalse);
+      expect(cache.contains('c'), isTrue);
+      expect(cache.disposedCountForTest, 1);
+      expect(cache.length, 2);
+      cache.clear();
+      expect(cache.length, 0);
+      expect(cache.disposedCountForTest, 3);
+    });
+
+    test('实测高度缓存跨渲染器保留', () {
+      HtmlBubbleRenderer.rememberHeightForTest('h1', 88);
+      expect(HtmlBubbleRenderer.cachedHeight('h1'), 88);
+      // 新实例 / 重进聊天仍读同一个静态缓存。
+      final renderer = HtmlBubbleRenderer(
+        cache: HtmlBubbleImageCache(maxEntries: 4),
+      );
+      expect(HtmlBubbleRenderer.cachedHeight('h1'), 88);
+      renderer.dispose();
+      HtmlBubbleRenderer.clearHeightCache();
+      expect(HtmlBubbleRenderer.cachedHeight('h1'), isNull);
+    });
+  });
+
+  group('聊天背景首帧', () {
+    test('没有缓存时首帧选默认图书馆 AssetImage，而不是无背景', () {
+      final cache = ChatBackgroundCache.instance;
+      final initial = cache.initialFor('chat-a');
+      expect(initial.active, isTrue);
+      expect(initial.provider, isA<AssetImage>());
+      expect(
+        (initial.provider! as AssetImage).assetName,
+        ChatBackgroundCache.defaultBundledAsset,
+      );
+      final plan = cache.planForBuild(
+        advancedRenderingEnabled: true,
+        resolved: false,
+        resolvedBackground: null,
+        initial: initial,
+      );
+      expect(plan, isNotNull);
+      expect(plan!.provider, isNotNull);
+    });
+
+    test('内置场景用 AssetImage(bundledAsset)，重进聊天复用上次背景', () {
+      final cache = ChatBackgroundCache.instance;
+      final classroom = CustomThemeStore.builtinById('builtin_bg_classroom')!;
+      final resolved = cache.resolveForChat(
+        convId: 'chat-b',
+        theme: classroom,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      expect(resolved, isNotNull);
+      expect(resolved!.provider, isA<AssetImage>());
+      expect(
+        (resolved.provider! as AssetImage).assetName,
+        'assets/chat_backgrounds/classroom.jpg',
+      );
+      final initial = cache.initialFor('chat-b');
+      expect(initial.provider, resolved.provider);
+      expect(initial.bundledAsset, 'assets/chat_backgrounds/classroom.jpg');
+    });
+
+    test('用户主题背景仍可用 data URI 生成 MemoryImage', () {
+      final cache = ChatBackgroundCache.instance;
+      final theme = const CustomTheme(
+        id: 'user_theme',
+        name: '用户主题',
+        background: 'background.png',
+      );
+      final resolved = cache.resolveForChat(
+        convId: 'chat-c',
+        theme: theme,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{
+          'background.png': 'data:image/png;base64,AQID',
+        },
+      );
+      expect(resolved, isNotNull);
+      expect(resolved!.provider, isA<MemoryImage>());
+      expect((resolved.provider! as MemoryImage).bytes, <int>[1, 2, 3]);
+    });
+
+    test('显式不用主题：加载完成后没有背景层，下次进入也不再先铺图书馆', () {
+      final cache = ChatBackgroundCache.instance;
+      final resolved = cache.resolveForChat(
+        convId: 'chat-none',
+        theme: null,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      expect(resolved, isNull);
+      final initial = cache.initialFor('chat-none');
+      expect(initial.active, isFalse);
+      expect(initial.provider, isNull);
+      expect(
+        cache.planForBuild(
+          advancedRenderingEnabled: true,
+          resolved: false,
+          resolvedBackground: null,
+          initial: initial,
+        ),
+        isNull,
+      );
+    });
+
+    test('AR 关着不画聊天场景', () {
+      final cache = ChatBackgroundCache.instance;
+      expect(
+        cache.planForBuild(
+          advancedRenderingEnabled: false,
+          resolved: false,
+          resolvedBackground: null,
+          initial: cache.defaultBackground,
+        ),
+        isNull,
+      );
+      expect(
+        cache.resolveForChat(
+          convId: 'chat-off',
+          theme: CustomThemeStore.builtinById('builtin_bg_library'),
+          advancedRenderingEnabled: false,
+          assets: const <String, String>{},
+        ),
+        isNull,
+      );
+    });
+  });
+
+  group('HTML 文本辅助', () {
+    test('plainTextFromHtml 去标签并解码实体', () {
+      expect(
+        AdvancedRendering.plainTextFromHtml(
+          '<style>.x{}</style><p>你好 &amp; <b>旅人</b></p>',
+        ),
+        '你好 & 旅人',
+      );
+    });
+
+    test('singleHttpLink 只在恰好一个链接时返回', () {
+      expect(
+        AdvancedRendering.singleHttpLink('看这里 https://example.com/a。'),
+        'https://example.com/a',
+      );
+      expect(
+        AdvancedRendering.singleHttpLink(
+          'a https://example.com b https://example.org',
+        ),
+        isNull,
+      );
+      expect(AdvancedRendering.singleHttpLink('没有链接'), isNull);
+    });
+  });
+
+  group('富文本行内代码对比度', () {
+    TextSpan codeSpanOf(WidgetTester tester) {
+      final selectable = tester.widget<SelectableText>(
+        find.byType(SelectableText),
+      );
+      final root = selectable.textSpan!;
+      late TextSpan found;
+      root.visitChildren((span) {
+        if (span is TextSpan && span.text == 'code') {
+          found = span;
+          return false;
+        }
+        return true;
+      });
+      return found;
+    }
+
+    testWidgets('浅色文字在浅色主题气泡里用深色半透明代码底', (tester) async {
+      final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF6200EE));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(colorScheme: scheme),
+          home: const Scaffold(
+            body: RichMessageText(
+              text: 'a `code` b',
+              style: TextStyle(color: Colors.white),
+            ),
+          ),
+        ),
+      );
+      final span = codeSpanOf(tester);
+      final background = span.style!.backgroundColor!;
+      // 0x59000000 叠在深灰上应仍是深色，且文字保持浅色。
+      final blended = Color.alphaBlend(background, const Color(0xFF222222));
+      expect(blended.computeLuminance(), lessThan(0.2));
+      expect(span.style!.color, Colors.white);
+    });
+
+    testWidgets('深色文字沿用原 surfaceContainerHighest 代码底', (tester) async {
+      final scheme = ColorScheme.fromSeed(seedColor: const Color(0xFF6200EE));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(colorScheme: scheme),
+          home: const Scaffold(
+            body: RichMessageText(
+              text: 'a `code` b',
+              style: TextStyle(color: Colors.black),
+            ),
+          ),
+        ),
+      );
+      final span = codeSpanOf(tester);
+      expect(span.style!.backgroundColor, scheme.surfaceContainerHighest);
+    });
+  });
+}
+
+Future<ui.Image> _makeImage() async {
+  final recorder = ui.PictureRecorder();
+  final canvas = ui.Canvas(recorder);
+  canvas.drawRect(
+    const Rect.fromLTWH(0, 0, 8, 8),
+    ui.Paint()..color = const Color(0xFFFF0000),
+  );
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(8, 8);
+  picture.dispose();
+  return image;
+}

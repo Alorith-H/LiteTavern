@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
@@ -16,9 +17,11 @@ import '../services/advanced_rendering.dart';
 import '../services/api_client.dart';
 import '../services/authors_note.dart';
 import '../services/bookmarks.dart';
+import '../services/bubble_style.dart';
 import '../services/chat_export.dart';
 import '../services/chat_images.dart';
 import '../services/chat_export_files.dart';
+import '../services/chat_background_cache.dart';
 import '../services/chat_gen_settings.dart';
 import '../services/chat_index_cache.dart';
 import '../services/chat_index.dart';
@@ -26,9 +29,11 @@ import '../services/chat_transcript.dart';
 import '../services/custom_themes.dart';
 import '../services/chat_layout.dart';
 import '../services/display_regex.dart';
+import '../services/external_links.dart';
 import '../services/file_pick.dart';
 import '../services/context_usage.dart';
 import '../services/hit_stats.dart';
+import '../services/html_bubble_renderer.dart';
 import '../services/html_plugins.dart';
 import '../services/impersonate.dart';
 import '../services/long_memory.dart';
@@ -53,6 +58,7 @@ import '../services/world_info_engine.dart';
 import '../widgets/chat_html_overlay.dart';
 import '../widgets/chat_search_sheet.dart';
 import '../widgets/message_trash_sheet.dart';
+import '../widgets/html_bubble_image.dart';
 import '../widgets/html_message_view.dart';
 import '../widgets/import_report_dialog.dart';
 import 'chat_tree_screen.dart';
@@ -300,6 +306,28 @@ class _ChatScreenState extends State<ChatScreen> {
   List<LoadedHtmlFragment> _chatMounts = const [];
   List<LoadedHtmlFragment> _messageMounts = const [];
 
+  /// 聊天页唯一的离屏 HTML 气泡渲染器（列表里没有 WebViewWidget）。
+  late final HtmlBubbleRenderer _htmlRenderer;
+
+  /// 聊天列表里正在显示的唯一一个「实时 WebView」消息 key（截屏不可用 /
+  /// 气泡 JS 打开时的兜底）；默认 null，表示全部走图片。
+  String? _liveHtmlKey;
+
+  /// 可能成为实时 WebView 的 HTML 行，用来找离视口中心最近的一条。
+  final Map<String, GlobalKey> _htmlRowKeys = <String, GlobalKey>{};
+  final GlobalKey _listViewportKey = GlobalKey();
+  bool _liveUpdateScheduled = false;
+
+  /// 首帧背景：上次这段聊天的背景 / 默认图书馆，加载完成前先铺上。
+  late ChatBackground _initialBackground;
+
+  /// `_load` 解析出的真实背景；null = 显式不用主题或 AR 关着。
+  ChatBackground? _chatBackground;
+  bool _backgroundResolved = false;
+
+  /// 滑动 / 惯性期间不选实时 WebView，只显示图片或 Flutter 占位。
+  bool _bubblesScrolling = false;
+
   /// 最近一次实际发送给 API 的 system 内容（供"查看注入内容"）
   String? _lastSystemText;
 
@@ -315,10 +343,81 @@ class _ChatScreenState extends State<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    _htmlRenderer = HtmlBubbleRenderer()..addListener(_onHtmlRendererChanged);
+    _initialBackground = ChatBackgroundCache.instance.initialFor(_convId);
+    _warmChatBackground();
     _scrollCtrl.addListener(_onScroll);
     // 程序化写入（截图预热、替我说一句、听写等）也要刷新发送钮的可用态
     _inputCtrl.addListener(_syncInputEmpty);
     _load();
+  }
+
+  /// 首帧先把上次 / 默认背景解码起来；图片本来就在树里，这里只是预热。
+  void _warmChatBackground() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final provider = _initialBackground.provider;
+      if (provider == null) return;
+      unawaited(precacheImage(provider, context).catchError((_) {}));
+    });
+  }
+
+  /// 截屏兜底 / 气泡 JS 打开时，是否允许在列表里放一个实时 WebView。
+  bool get _liveHtmlFallbackEnabled =>
+      AppSettings.advancedRenderingEnabled &&
+      (AppSettings.bubbleJavascriptEnabled || _htmlRenderer.captureUnsupported);
+
+  void _onHtmlRendererChanged() {
+    if (!mounted || !_htmlRenderer.captureUnsupported) return;
+    // 之前缓存的占位 / 图片行要按「实时 WebView」路径重建。
+    _clearMessageCache();
+    setState(() {});
+    _scheduleLiveTargetUpdate();
+  }
+
+  void _scheduleLiveTargetUpdate() {
+    if (_liveUpdateScheduled ||
+        _bubblesScrolling ||
+        !_liveHtmlFallbackEnabled) {
+      return;
+    }
+    _liveUpdateScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _liveUpdateScheduled = false;
+      if (!mounted) return;
+      _updateLiveHtmlTarget();
+    });
+  }
+
+  /// 在所有已构建的 HTML 行里，选离聊天列表视口中心最近的一条。
+  void _updateLiveHtmlTarget() {
+    if (!_liveHtmlFallbackEnabled || _bubblesScrolling) {
+      if (_liveHtmlKey != null) {
+        _clearMessageCache();
+        setState(() => _liveHtmlKey = null);
+      }
+      return;
+    }
+    final viewport = _listViewportKey.currentContext?.findRenderObject();
+    if (viewport is! RenderBox || !viewport.hasSize) return;
+    final viewportRect = viewport.localToGlobal(Offset.zero) & viewport.size;
+    String? best;
+    var bestDistance = double.infinity;
+    for (final entry in _htmlRowKeys.entries) {
+      final box = entry.value.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (!rect.overlaps(viewportRect)) continue;
+      final distance = (rect.center - viewportRect.center).distanceSquared;
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = entry.key;
+      }
+    }
+    if (best != _liveHtmlKey) {
+      _clearMessageCache();
+      setState(() => _liveHtmlKey = best);
+    }
   }
 
   @override
@@ -348,6 +447,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _inputCtrl.removeListener(_syncInputEmpty);
     _inputCtrl.dispose();
     _inputEmpty.dispose();
+    _htmlRenderer.removeListener(_onHtmlRendererChanged);
+    _htmlRenderer.dispose();
     super.dispose();
   }
 
@@ -388,7 +489,8 @@ class _ChatScreenState extends State<ChatScreen> {
         messages: const <LoadedHtmlFragment>[],
       );
     }
-    final assets = theme == null
+    // 内置场景直接走 AssetImage(bundledAsset)，不再等 base64 data URI。
+    final assets = theme == null || (theme.bundledAsset ?? '').trim().isNotEmpty
         ? const <String, String>{}
         : await CustomThemeStore.loadAssetDataUris(theme.id);
     if (!mounted) {
@@ -423,13 +525,42 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _reloadAdvancedRendering() async {
     final advanced = await _readAdvancedRendering();
     if (!mounted) return;
+    final background = await _resolveChatBackground(
+      advanced.theme,
+      advanced.assets,
+    );
+    if (!mounted) return;
     setState(() {
       _theme = advanced.theme;
       _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
+      _chatBackground = background;
+      _backgroundResolved = true;
       _clearMessageCache();
     });
+  }
+
+  /// 背景 provider 先 precache 再换，避免绑定 / 切换主题时闪一帧空白。
+  Future<ChatBackground?> _resolveChatBackground(
+    CustomTheme? theme,
+    Map<String, String> assets,
+  ) async {
+    final background = ChatBackgroundCache.instance.resolveForChat(
+      convId: _convId,
+      theme: theme,
+      advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
+      assets: assets,
+    );
+    final provider = background?.provider;
+    if (provider != null && provider != _initialBackground.provider) {
+      try {
+        await precacheImage(provider, context);
+      } catch (_) {
+        // 图片损坏 / 工具环境没有解码器时仍让主题生效，退化为底色。
+      }
+    }
+    return background;
   }
 
   Future<void> _load() async {
@@ -477,6 +608,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final memories = await _loadMemories();
     final advanced = await _readAdvancedRendering();
     if (!mounted) return;
+    final background = await _resolveChatBackground(
+      advanced.theme,
+      advanced.assets,
+    );
+    if (!mounted) return;
     final job = ActiveGenerations.instance.of(_convId);
     if (job != null) {
       // 生成中重进（v0.10.0）：内容以任务缓冲为准 + 接管显示
@@ -493,6 +629,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
+      _chatBackground = background;
+      _backgroundResolved = true;
       // 防御：无论来源如何都复制成可增长列表（_doSend 会 add）
       _messages = List.of(msgs);
       _visibleCount = _pageSize;
@@ -542,6 +680,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final memories = await _loadMemories();
     final advanced = await _readAdvancedRendering();
     if (!mounted) return;
+    final background = await _resolveChatBackground(
+      advanced.theme,
+      advanced.assets,
+    );
+    if (!mounted) return;
     var msgs = data.messages;
     final job = ActiveGenerations.instance.of(_convId);
     if (job != null) {
@@ -558,6 +701,8 @@ class _ChatScreenState extends State<ChatScreen> {
       _themeAssets = advanced.assets;
       _chatMounts = advanced.chat;
       _messageMounts = advanced.messages;
+      _chatBackground = background;
+      _backgroundResolved = true;
       // 防御：复制成可增长列表，杜绝任何来源的不可变列表
       _messages = List.of(msgs);
       _visibleCount = _pageSize;
@@ -778,12 +923,22 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 松手（或惯性滚动结束）时按"底部 120px 内"重新判定，
   /// 手动滚回底部即恢复跟随。
   bool _onScrollNotification(ScrollNotification n) {
-    if (n is ScrollStartNotification && n.dragDetails != null) {
-      _userDragging = true;
-      _followScroll = false;
+    if (n is ScrollStartNotification) {
+      // 滑动 / 惯性滚动期间不选实时 WebView，只显示图片 / Flutter 占位。
+      _bubblesScrolling = true;
+      if (_liveHtmlKey != null) {
+        _clearMessageCache();
+        setState(() => _liveHtmlKey = null);
+      }
+      if (n.dragDetails != null) {
+        _userDragging = true;
+        _followScroll = false;
+      }
     } else if (n is ScrollEndNotification) {
+      _bubblesScrolling = false;
       _userDragging = false;
       _onScroll();
+      _scheduleLiveTargetUpdate();
     }
     return false;
   }
@@ -3549,6 +3704,8 @@ class _ChatScreenState extends State<ChatScreen> {
       final live = keys.toSet();
       _msgCache.removeWhere((key, _) => !live.contains(key));
     }
+    final liveKeys = keys.toSet();
+    _htmlRowKeys.removeWhere((key, _) => !liveKeys.contains(key));
   }
 
   @override
@@ -3556,8 +3713,11 @@ class _ChatScreenState extends State<ChatScreen> {
     final scheme = Theme.of(context).colorScheme;
     final card = _card;
     final ready = _isGroup ? _group != null : card != null;
+    final advanced = AppSettings.advancedRenderingEnabled;
+    final loading = _loading || !ready;
 
-    if (_loading || !ready) {
+    // AR 关着仍保持 v0.47 的不透明顶栏 + spinner 加载页。
+    if (loading && !advanced) {
       return Scaffold(
         appBar: AppBar(),
         body: const Center(child: CircularProgressIndicator()),
@@ -3571,7 +3731,7 @@ class _ChatScreenState extends State<ChatScreen> {
       MediaQuery.sizeOf(context).width,
       AppSettings.chatFontSize,
       AppSettings.showTimestamps,
-      AppSettings.advancedRenderingEnabled,
+      advanced,
       AppSettings.bubbleJavascriptEnabled,
       AppSettings.richTextEnabled,
       _theme?.id ?? '',
@@ -3591,28 +3751,47 @@ class _ChatScreenState extends State<ChatScreen> {
     // 高级前端渲染：有 /chat 挂载或主题脚本时才盖 overlay。
     // 总开关关着时这个条件为 false，聊天页不会多出任何 WebView。
     final hasThemeFrame =
-        AppSettings.advancedRenderingEnabled &&
+        advanced &&
         AppSettings.themeJavascriptEnabled &&
         (_theme?.hasJs ?? false);
     final showHtmlOverlay =
-        AppSettings.advancedRenderingEnabled &&
-        (_chatMounts.isNotEmpty || hasThemeFrame);
-    // 总开关打开且有有效主题（未绑定则默认图书馆）时铺背景层。
-    final showChatBackground =
-        AppSettings.advancedRenderingEnabled && _theme != null;
+        advanced && (_chatMounts.isNotEmpty || hasThemeFrame);
+    // 背景层从第一帧就铺：加载中先用上次 / 默认图书馆，_load 完成后再按
+    // 绑定主题细化；显式「不用主题」加载完成后才撤掉。
+    final chatBackground = ChatBackgroundCache.instance.planForBuild(
+      advancedRenderingEnabled: advanced,
+      resolved: _backgroundResolved,
+      resolvedBackground: _chatBackground,
+      initial: _initialBackground,
+    );
+    final showChatBackground = chatBackground != null;
+    final backgroundProvider = chatBackground?.provider;
     // 总开关打开：浮动磨砂顶栏 + 半透明输入栏。关掉则仍是 v0.47 不透明顶栏和胶囊。
-    final frostedChrome = AppSettings.advancedRenderingEnabled;
+    final frostedChrome = advanced;
     final backgroundAsset = _theme?.background;
     final backgroundDataUri = backgroundAsset == null
         ? null
         : _themeAssets[backgroundAsset];
     final themeCss = _theme?.customCss ?? '';
     final raster = AdvancedRendering.bytesFromDataUri(backgroundDataUri);
+    // 小说主题的页面暖色蒙层改由 Flutter 画，不再为它开整页 CSS WebView。
+    final visualKind = FlutterBubbleStyle.kindFor(_theme);
+    final novelWash = visualKind == BubbleVisualKind.novel
+        ? FlutterBubbleStyle.novelPageWash
+        : null;
     // 场景主题的 CSS 只画气泡；没有页面背景 CSS 时不要再开整页 WebView。
-    final needCssLayer = AdvancedRendering.themeCssPaintsChatBackground(
-      themeCss,
-    );
+    final needCssLayer =
+        novelWash == null &&
+        AdvancedRendering.themeCssPaintsChatBackground(themeCss);
     final media = MediaQuery.of(context);
+    // Android 上 HTML 气泡由原生隐藏 WebView 经 MethodChannel 截图，聊天页
+    // Stack 里不能放 Flutter WebViewWidget：Android platform view 会无视
+    // Stack 顺序 / IgnorePointer / 负 Positioned，盖住磨砂顶栏和输入栏，
+    // 还会吃掉整个列表的拖拽手势。只有非 Android / 测试环境保留 Flutter host。
+    final useNativeHtmlCapture = Platform.isAndroid;
+    final renderHostDx = useNativeHtmlCapture
+        ? 0.0
+        : -(math.max(media.size.width, 2000.0) + 200);
     // 浮动输入栏实测前用保守估计；测到后列表留白与插件 inset 一起更新。
     final composerReserve =
         _floatingBarHeight ??
@@ -3623,6 +3802,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final darkChrome =
         Theme.of(context).brightness == Brightness.dark || showChatBackground;
+    if (!loading) _scheduleLiveTargetUpdate();
+
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
       systemStatusBarContrastEnforced: false,
@@ -3718,6 +3899,19 @@ class _ChatScreenState extends State<ChatScreen> {
         body: Stack(
           fit: StackFit.expand,
           children: [
+            // 仅非 Android / 测试的 Flutter 托管 WebView：移到屏幕左侧外，
+            // 尺寸就是渲染器当前的宽高（不要 OverflowBox 到全屏）。Android
+            // 走原生隐藏 WebView，这里不插入任何 platform view。
+            if (advanced && !useNativeHtmlCapture)
+              Positioned(
+                left: renderHostDx,
+                top: 0,
+                child: IgnorePointer(
+                  child: ExcludeSemantics(
+                    child: HtmlBubbleRenderHost(renderer: _htmlRenderer),
+                  ),
+                ),
+              ),
             // 主题聊天背景：第一层，位于列表 / overlay / 浮动输入栏下方。
             // IgnorePointer 保证列表照常滚动、输入栏照常点击；AppBar 在 body 之外。
             if (showChatBackground)
@@ -3732,20 +3926,23 @@ class _ChatScreenState extends State<ChatScreen> {
                             color: Theme.of(context).scaffoldBackgroundColor,
                           ),
                         ),
-                        // 场景 JPEG 仍由 Flutter 铺满；只有主题 CSS 真的在画
-                        // html / body / .lt-chat-bg 时才叠一层 CSS WebView。
-                        if (raster != null && raster.isNotEmpty)
+                        // 场景 JPEG 仍由 Flutter 铺满；内置主题直接用 AssetImage，
+                        // 不再等 loadAssetDataUris 的 base64 内存图。只有主题 CSS
+                        // 真的在画 html / body / .lt-chat-bg 时才叠一层 CSS WebView。
+                        if (backgroundProvider != null)
                           Positioned.fill(
-                            child: DecoratedBox(
-                              decoration: BoxDecoration(
-                                image: DecorationImage(
-                                  image: MemoryImage(raster),
-                                  fit: BoxFit.cover,
-                                  alignment: Alignment.center,
-                                ),
-                              ),
+                            child: Image(
+                              image: backgroundProvider,
+                              fit: BoxFit.cover,
+                              alignment: Alignment.center,
+                              gaplessPlayback: true,
+                              excludeFromSemantics: true,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
                             ),
                           ),
+                        if (novelWash != null)
+                          Positioned.fill(child: ColoredBox(color: novelWash)),
                         if (needCssLayer)
                           Positioned.fill(
                             child: HtmlPluginView(
@@ -3779,63 +3976,80 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             // 消息列表铺满 body，最后再按浮动输入栏实测高度留白。
-            GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () => FocusScope.of(context).unfocus(),
-              child: NotificationListener<ScrollNotification>(
-                onNotification: _onScrollNotification,
-                child: Builder(
-                  builder: (context) {
-                    final start = _messages.length > _visibleCount
-                        ? _messages.length - _visibleCount
-                        : 0;
-                    final headerCount = start > 0 ? 1 : 0;
-                    return ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: EdgeInsets.fromLTRB(
-                        14,
-                        frostedChrome
-                            ? media.padding.top + 6 + 40 + 8 + 10
-                            : 12,
-                        14,
-                        listBottomPadding,
-                      ),
-                      itemCount: _messages.length - start + headerCount,
-                      itemBuilder: (context, raw) {
-                        if (headerCount == 1 && raw == 0) {
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: Center(
-                              child: Text(
-                                '上面还有 $start 条更早的消息 · 上滑加载',
-                                style: TextStyle(
-                                  fontSize: AppType.caption,
-                                  color: scheme.onSurfaceVariant,
+            // 加载中沿用同一个背景 / 磨砂顶栏 / 半透明输入栏，只在列表区域转圈，
+            // 避免先闪一页不透明 AppBar + spinner 再换成背景。
+            if (loading)
+              const Positioned.fill(
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else
+              GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onTap: () => FocusScope.of(context).unfocus(),
+                child: NotificationListener<ScrollNotification>(
+                  onNotification: _onScrollNotification,
+                  child: Builder(
+                    builder: (context) {
+                      final start = _messages.length > _visibleCount
+                          ? _messages.length - _visibleCount
+                          : 0;
+                      final headerCount = start > 0 ? 1 : 0;
+                      return ListView.builder(
+                        key: _listViewportKey,
+                        controller: _scrollCtrl,
+                        padding: EdgeInsets.fromLTRB(
+                          14,
+                          frostedChrome
+                              ? media.padding.top + 6 + 40 + 8 + 10
+                              : 12,
+                          14,
+                          listBottomPadding,
+                        ),
+                        itemCount: _messages.length - start + headerCount,
+                        itemBuilder: (context, raw) {
+                          if (headerCount == 1 && raw == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: Center(
+                                child: Text(
+                                  '上面还有 $start 条更早的消息 · 上滑加载',
+                                  style: TextStyle(
+                                    fontSize: AppType.caption,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
                                 ),
                               ),
+                            );
+                          }
+                          final i = start + raw - headerCount;
+                          final m = _messages[i];
+                          // 流式期间只有末条 AI 气泡随数据更新，不进缓存
+                          final streaming =
+                              _generating &&
+                              i == _messages.length - 1 &&
+                              m.role == 'assistant';
+                          // 含实时 WebView 兜底可能的 HTML 行不进 widget 缓存。
+                          final htmlCandidate = AdvancedRendering.looksLikeHtml(
+                            DisplayRegexLibrary.apply(
+                              m.content,
+                              isUser: m.role == 'user',
                             ),
                           );
-                        }
-                        final i = start + raw - headerCount;
-                        final m = _messages[i];
-                        // 流式期间只有末条 AI 气泡随数据更新，不进缓存
-                        final streaming =
-                            _generating &&
-                            i == _messages.length - 1 &&
-                            m.role == 'assistant';
-                        if (streaming) return _buildMessage(scheme, m, i);
-                        final cacheKey = _messageStableKey(m, i);
-                        final cached = _msgCache[cacheKey];
-                        if (cached != null) return cached;
-                        final w = _buildMessage(scheme, m, i);
-                        _msgCache[cacheKey] = w;
-                        return w;
-                      },
-                    );
-                  },
+                          if (streaming || htmlCandidate) {
+                            return _buildMessage(scheme, m, i);
+                          }
+                          final cacheKey = _messageStableKey(m, i);
+                          final cached = _msgCache[cacheKey];
+                          if (cached != null) return cached;
+                          final w = _buildMessage(scheme, m, i);
+                          _msgCache[cacheKey] = w;
+                          return w;
+                        },
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
             if (showHtmlOverlay)
               ChatHtmlOverlay(
                 fragments: _chatMounts,
@@ -3883,84 +4097,245 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  /// 主题绑定后，纯文本 / HTML 都走同一个 HTML 气泡；流式末条例外。
-  bool _shouldUseHtmlBody(
-    String text, {
-    required bool isUser,
-    required bool isLast,
-  }) {
-    if (_generating && isLast && !isUser) return false;
-    return AdvancedRendering.shouldRenderMessageHtml(
-      text: text,
-      advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
-      themeBound: AppSettings.advancedRenderingEnabled && _theme != null,
+  bool get _themeHasBackground =>
+      (_theme?.hasBackground ?? false) ||
+      ((_theme?.bundledAsset ?? '').trim().isNotEmpty);
+
+  TextStyle _bubbleTextStyle(FlutterBubbleStyle style) => TextStyle(
+    fontSize: AppSettings.chatFontSize,
+    height: style.height,
+    color: style.textColor,
+    fontWeight: style.fontWeight,
+    letterSpacing: style.letterSpacing,
+  );
+
+  BoxDecoration? _bubbleDecoration(FlutterBubbleStyle style) {
+    if (style.background == null && style.border == null) return null;
+    return BoxDecoration(
+      color: style.background,
+      border: style.border,
+      borderRadius: style.borderRadius,
     );
   }
 
-  /// 气泡正文：HTML → 富文本 → 纯文本。
-  /// 流式中的最后一条 AI 消息继续用富文本，避免每个 token 重建 WebView。
+  Widget _buildFlutterText(
+    String text,
+    FlutterBubbleStyle style, {
+    required bool isLast,
+    required bool isUser,
+  }) {
+    final textStyle = _bubbleTextStyle(style);
+    if (AppSettings.richTextEnabled) {
+      return RichMessageText(
+        text: text,
+        style: textStyle,
+        accentColor: style.accentColor,
+        // 流式生成时末尾跟一个闪烁光标，看起来是「正在写」。
+        showCaret: _generating && isLast && !isUser,
+      );
+    }
+    return Text(text, style: textStyle);
+  }
+
+  /// 图片气泡还没渲染好时的 Flutter 壳：主题底色 + 富文本正文。
+  Widget _buildFlutterTextBubble(
+    String text,
+    FlutterBubbleStyle style, {
+    required bool isLast,
+    required bool isUser,
+  }) {
+    return Container(
+      decoration: _bubbleDecoration(style),
+      padding: style.padding,
+      child: _buildFlutterText(text, style, isLast: isLast, isUser: isUser),
+    );
+  }
+
+  /// 离屏渲染文档：与原 HtmlMessageView 的文档保持一致。
+  String _messageHtmlDocument({
+    required String html,
+    required String role,
+    required Color textColor,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final userBackground = Color.alphaBlend(
+      scheme.primary.withValues(alpha: 0.10),
+      scheme.surface,
+    );
+    return AdvancedRendering.buildMessageDocument(
+      messageHtml: html,
+      role: role,
+      textColor: AdvancedRendering.cssColor(textColor.toARGB32()),
+      backgroundColor: AdvancedRendering.cssColor(scheme.surface.toARGB32()),
+      surfaceColor: AdvancedRendering.cssColor(scheme.surface.toARGB32()),
+      primaryColor: AdvancedRendering.cssColor(scheme.primary.toARGB32()),
+      outlineColor: AdvancedRendering.cssColor(scheme.outline.toARGB32()),
+      onSurfaceVariantColor: AdvancedRendering.cssColor(
+        scheme.onSurfaceVariant.toARGB32(),
+      ),
+      surfaceContainerHighestColor: AdvancedRendering.cssColor(
+        scheme.surfaceContainerHighest.toARGB32(),
+      ),
+      userBackgroundColor: AdvancedRendering.cssColor(
+        userBackground.toARGB32(),
+      ),
+      assistantBackgroundColor: AdvancedRendering.cssColor(
+        scheme.surface.toARGB32(),
+      ),
+      fontSize: AppSettings.chatFontSize,
+      themeCss: _theme?.customCss ?? '',
+      themeRichTextCss: _theme?.richTextCss ?? '',
+      // 图片路径不跑用户脚本；气泡 JS 打开时这条消息走实时 WebView。
+      allowScripts: false,
+      assetDataUris: _themeAssets,
+      hasBackground: _themeHasBackground,
+    );
+  }
+
+  Widget _buildLiveHtml(
+    ColorScheme scheme,
+    ChatMessage m, {
+    required String stableKey,
+    required String html,
+    required FlutterBubbleStyle bubbleStyle,
+    required bool isUser,
+  }) {
+    final userBackground = Color.alphaBlend(
+      scheme.primary.withValues(alpha: 0.10),
+      scheme.surface,
+    );
+    return HtmlMessageView(
+      // 同一时刻最多只有这一条实时 WebView；切走后立即 dispose。
+      key: ValueKey('live-html-$stableKey'),
+      heightCacheKey: stableKey,
+      html: html,
+      role: isUser ? 'user' : 'assistant',
+      themeCss: _theme?.customCss ?? '',
+      themeRichTextCss: _theme?.richTextCss ?? '',
+      assetDataUris: _themeAssets,
+      enableJs: AdvancedRendering.shouldEnableMessageJs(
+        advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
+        bubbleJavascriptEnabled: AppSettings.bubbleJavascriptEnabled,
+      ),
+      textStyle: _bubbleTextStyle(bubbleStyle),
+      backgroundColor: scheme.surface,
+      textColor: bubbleStyle.textColor,
+      surfaceColor: scheme.surface,
+      primaryColor: scheme.primary,
+      outlineColor: scheme.outline,
+      onSurfaceVariantColor: scheme.onSurfaceVariant,
+      surfaceContainerHighestColor: scheme.surfaceContainerHighest,
+      userBackgroundColor: userBackground,
+      assistantBackgroundColor: scheme.surface,
+      hasBackground: _themeHasBackground,
+    );
+  }
+
   Widget _buildMessageBody(
     ColorScheme scheme,
     ChatMessage m,
     bool isLast, {
     required String text,
-    required bool htmlBody,
+    required MessageRenderPath renderPath,
+    required FlutterBubbleStyle bubbleStyle,
+    required bool rawHtml,
     required int index,
   }) {
     final isUser = m.role == 'user';
-    final richStyle = TextStyle(
-      fontSize: AppSettings.chatFontSize,
-      height: 1.5,
-      color: scheme.onSurface,
-    );
-    if (htmlBody) {
-      final stableKey = _messageStableKey(m, index);
-      // 真实 HTML 原样保留；纯文本按「富文本开关」转成同款语义 HTML。
-      // 流式末条不会走到这里（_shouldUseHtmlBody 提前返回 false）。
-      final rendered = AdvancedRendering.messageBodyHtml(
+    if (renderPath == MessageRenderPath.flutter) {
+      return _buildFlutterText(
         text,
-        richTextEnabled: AppSettings.richTextEnabled,
-      );
-      final userBackground = Color.alphaBlend(
-        scheme.primary.withValues(alpha: 0.10),
-        scheme.surface,
-      );
-      return HtmlMessageView(
-        // 稳定 key：父级重建 / 缓存命中时复用同一个 WebView State 和实测高度。
-        key: ValueKey('html-$stableKey'),
-        heightCacheKey: stableKey,
-        html: rendered,
-        role: isUser ? 'user' : 'assistant',
-        themeCss: _theme?.customCss ?? '',
-        themeRichTextCss: _theme?.richTextCss ?? '',
-        assetDataUris: _themeAssets,
-        enableJs: AdvancedRendering.shouldEnableMessageJs(
-          advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
-          bubbleJavascriptEnabled: AppSettings.bubbleJavascriptEnabled,
-        ),
-        textStyle: richStyle,
-        backgroundColor: scheme.surface,
-        textColor: scheme.onSurface,
-        surfaceColor: scheme.surface,
-        primaryColor: scheme.primary,
-        outlineColor: scheme.outline,
-        onSurfaceVariantColor: scheme.onSurfaceVariant,
-        surfaceContainerHighestColor: scheme.surfaceContainerHighest,
-        userBackgroundColor: userBackground,
-        assistantBackgroundColor: scheme.surface,
-        hasBackground: _theme?.hasBackground == true,
+        bubbleStyle,
+        isLast: isLast,
+        isUser: isUser,
       );
     }
-    if (AppSettings.richTextEnabled) {
-      return RichMessageText(
-        text: text,
-        style: richStyle,
-        // 流式生成时末尾跟一个闪烁光标，看起来是「正在写」，
-        // 而不是卡住的静止文本。
-        showCaret: _generating && isLast && !isUser,
-      );
-    }
-    return Text(text, style: richStyle);
+
+    final stableKey = _messageStableKey(m, index);
+    final bodyHtml = AdvancedRendering.messageBodyHtml(
+      text,
+      richTextEnabled: AppSettings.richTextEnabled,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final fallbackWidth = MediaQuery.sizeOf(context).width * 0.7;
+        final width = constraints.maxWidth.isFinite && constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : fallbackWidth;
+        final live =
+            rawHtml && _liveHtmlFallbackEnabled && _liveHtmlKey == stableKey;
+        if (live) {
+          return _buildLiveHtml(
+            scheme,
+            m,
+            stableKey: stableKey,
+            html: bodyHtml,
+            bubbleStyle: bubbleStyle,
+            isUser: isUser,
+          );
+        }
+
+        final fontSize = AppSettings.chatFontSize;
+        final imageKey = HtmlBubbleRenderer.imageCacheKey(
+          stableMessageId: stableKey,
+          width: width,
+          fontSize: fontSize,
+          css: _theme?.customCss ?? '',
+          richTextCss: _theme?.richTextCss ?? '',
+          role: isUser ? 'user' : 'assistant',
+          brightness: Theme.of(context).brightness,
+          hasBackground: _themeHasBackground,
+        );
+        final estimated =
+            HtmlBubbleRenderer.cachedHeight(imageKey) ??
+            (AdvancedRendering.estimateHeight(
+                  bodyHtml,
+                  width: width,
+                  fontSize: fontSize,
+                  maxHeight: 4000,
+                ) +
+                bubbleStyle.padding.vertical +
+                4);
+        final fallbackText = rawHtml
+            ? AdvancedRendering.plainTextFromHtml(bodyHtml)
+            : text;
+        final request = HtmlBubbleRequest(
+          key: imageKey,
+          document: _messageHtmlDocument(
+            html: bodyHtml,
+            role: isUser ? 'user' : 'assistant',
+            textColor: bubbleStyle.textColor,
+          ),
+          width: width,
+          estimatedHeight: estimated,
+        );
+        final imageEnabled =
+            !rawHtml ||
+            !(AppSettings.bubbleJavascriptEnabled ||
+                _htmlRenderer.captureUnsupported);
+        final singleLink = rawHtml
+            ? AdvancedRendering.singleHttpLink(text)
+            : null;
+        return HtmlBubbleImage(
+          key: ValueKey('html-image-$imageKey'),
+          renderer: _htmlRenderer,
+          request: request,
+          width: width,
+          estimatedHeight: estimated,
+          enabled: imageEnabled,
+          useCachedImage: !(rawHtml && AppSettings.bubbleJavascriptEnabled),
+          onTap: singleLink == null
+              ? null
+              : () => openExternalLink(context, singleLink, title: '链接'),
+          fallback: _buildFlutterTextBubble(
+            fallbackText,
+            bubbleStyle,
+            isLast: isLast,
+            isUser: isUser,
+          ),
+        );
+      },
+    );
   }
 
   /// `/messages/start|end` 插件片段：只取启用且 role / position 匹配的。
@@ -4012,54 +4387,46 @@ class _ChatScreenState extends State<ChatScreen> {
     final style = MessageLayoutStyle.of(layout, isUser: isUser);
     final novel = layout == ChatLayout.novel;
     final senderLabel = isUser ? '' : _senderLabelOf(m);
-    // 只在这里判定一次：同一个结果决定「要不要原生气泡壳」和「正文用不用 WebView」。
+    // 只在这里判定一次：同一个结果决定「要不要原生气泡壳」和「正文怎么画」。
     final messageText = DisplayRegexLibrary.apply(m.content, isUser: isUser);
-    final htmlBody = _shouldUseHtmlBody(
-      messageText,
+    final rawHtml = AdvancedRendering.looksLikeHtml(messageText);
+    final renderPath = decideMessageRenderPath(
+      text: messageText,
+      advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
       isUser: isUser,
-      isLast: isLast,
+      streamingLast: _generating && isLast,
+      theme: _theme,
     );
+    final renderedHtml = renderPath == MessageRenderPath.renderedHtml;
+    final darkBackdrop =
+        Theme.of(context).brightness == Brightness.dark || _theme != null;
+    final bubbleStyle = FlutterBubbleStyle.resolve(
+      theme: _theme,
+      isUser: isUser,
+      scheme: scheme,
+      brightness: Theme.of(context).brightness,
+      advancedRenderingEnabled: AppSettings.advancedRenderingEnabled,
+      layout: layout,
+      hasBackground: _themeHasBackground,
+      fontSize: AppSettings.chatFontSize,
+      darkBackdrop: darkBackdrop,
+    );
+    final stableKey = _messageStableKey(m, index);
+    final rowKey =
+        rawHtml && _liveHtmlFallbackEnabled && !(isLast && _generating)
+        ? _htmlRowKeys.putIfAbsent(stableKey, GlobalKey.new)
+        : null;
 
-    // 气泡令牌：用户 = accent 10% 淡底、右侧、圆角 16（右下 4）；
-    // 角色 = surface 底 + hairline 描边、左侧、圆角 16（左下 4）；无阴影。
-    // HTML 气泡由主题 CSS 完整拥有：不画原生壳、不加原生 padding，只留
-    // 对齐 / 最大宽度 / 外边距等布局。
+    // HTML 图片 / 实时 WebView 由主题 CSS 完整拥有：不画原生壳、不加原生
+    // padding，只留对齐 / 最大宽度 / 外边距等布局。普通消息用解析出的
+    // FlutterBubbleStyle（内置主题映射成同样的数值，但不再创建 WebView）。
     Widget bubble = Container(
       margin: EdgeInsets.symmetric(vertical: style.verticalMargin),
-      padding: htmlBody
-          ? EdgeInsets.zero
-          : EdgeInsets.symmetric(
-              horizontal: style.horizontalPadding,
-              vertical: style.verticalPadding,
-            ),
+      padding: renderedHtml ? EdgeInsets.zero : bubbleStyle.padding,
       constraints: BoxConstraints(
         maxWidth: MediaQuery.of(context).size.width * style.maxWidthFactor,
       ),
-      decoration: htmlBody
-          ? null
-          : (style.bubble
-                ? BoxDecoration(
-                    color: isUser
-                        ? scheme.primary.withValues(alpha: 0.10)
-                        : scheme.surface,
-                    border: isUser ? null : Border.all(color: scheme.outline),
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(16),
-                      topRight: const Radius.circular(16),
-                      bottomLeft: Radius.circular(isUser ? 16 : 4),
-                      bottomRight: Radius.circular(isUser ? 4 : 16),
-                    ),
-                  )
-                : (style.userAccentBar
-                      ? BoxDecoration(
-                          border: Border(
-                            left: BorderSide(
-                              color: scheme.primary.withValues(alpha: 0.35),
-                              width: 3,
-                            ),
-                          ),
-                        )
-                      : null)),
+      decoration: renderedHtml ? null : _bubbleDecoration(bubbleStyle),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -4124,7 +4491,9 @@ class _ChatScreenState extends State<ChatScreen> {
               m,
               isLast,
               text: messageText,
-              htmlBody: htmlBody,
+              renderPath: renderPath,
+              bubbleStyle: bubbleStyle,
+              rawHtml: rawHtml,
               index: index,
             ),
             for (final fragment in _messageMountsFor(m, index, atStart: false))
@@ -4330,9 +4699,9 @@ class _ChatScreenState extends State<ChatScreen> {
             child: bubbleWithMeta,
           )
         : bubbleWithMeta;
-    // 每条消息独立成层：滚动时其它气泡 / 背景的 repaint 不会带着
-    // WebView 一起重绘。
-    return RepaintBoundary(child: messageWidget);
+    // 每条消息独立成层；HTML 行额外挂 GlobalKey，滚动停止时用来找
+    // 离视口中心最近的一条（只在截屏不可用 / 气泡 JS 打开时兜底）。
+    return RepaintBoundary(key: rowKey, child: messageWidget);
   }
 
   /// 群里取发言者名字，单聊取角色名（小说模式的段落标签用）。
@@ -5025,7 +5394,7 @@ class _ChatScreenState extends State<ChatScreen> {
     }
 
     final titleText = Text(
-      _chatTitle,
+      _chatTitle.trim().isEmpty ? '加载中…' : _chatTitle,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: const TextStyle(
@@ -5126,15 +5495,15 @@ class _ChatScreenState extends State<ChatScreen> {
     return SafeArea(
       key: _floatingBarKey,
       top: false,
-      child: Container(
+      child: Padding(
         padding: const EdgeInsets.fromLTRB(
           _composerSideInset,
           8,
           _composerSideInset,
           10,
         ),
-        color: Colors.transparent,
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             // 自动摘要改为后台静默执行（v0.18.0）：不再显示任何进度提示，

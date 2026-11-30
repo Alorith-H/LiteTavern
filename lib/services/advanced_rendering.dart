@@ -70,24 +70,68 @@ class AdvancedRendering {
     return false;
   }
 
-  /// 是否应该把这条消息交给 [HtmlMessageView]。
+  /// 是否应该把这条消息交给离屏 HTML 渲染。
   ///
-  /// [themeBound] 为 true 表示「总开关开着，且这段聊天绑定了主题」：
-  /// 这时纯文本也走 HTML，让主题 CSS 同时拥有纯文本和 HTML 气泡的外壳。
-  /// 默认 false，保持旧调用 / 旧测试的行为不变。
+  /// 主题绑定不再无条件把纯文本塞进 WebView：内置主题 / 场景主题由
+  /// Flutter 气泡映射（见 `FlutterBubbleStyle`）。只有真实 HTML，或
+  /// [themeIsUserCss] 为 true 且用户 CSS 真的写了 `.lt-message` 规则时，
+  /// 纯文本才走 HTML 图片路径。
   static bool shouldRenderMessageHtml({
     required String text,
     required bool advancedRenderingEnabled,
     bool themeBound = false,
+    bool themeIsUserCss = false,
+    String themeCss = '',
   }) {
     if (!advancedRenderingEnabled) return false;
-    if (themeBound) return true;
-    return looksLikeHtml(text);
+    if (looksLikeHtml(text)) return true;
+    return themeBound && themeIsUserCss && themeCssStylesBubbles(themeCss);
+  }
+
+  /// 主题 CSS 是否真的写了 `.lt-message` 气泡规则。
+  ///
+  /// 只查规则块的选择器，注释 / 只画 `html.lt-chat-bg` 或 `body` 的背景
+  /// 不算。用户自己写了气泡规则时无法可靠映射成 Flutter 样式，走图片渲染。
+  static bool themeCssStylesBubbles(String css) {
+    if (css.trim().isEmpty) return false;
+    final clean = css.replaceAll(RegExp(r'/\*[\s\S]*?\*/'), ' ');
+    final rule = RegExp(r'([^{}]+)\{([^{}]*)\}');
+    for (final match in rule.allMatches(clean)) {
+      final selector = match.group(1) ?? '';
+      for (final raw in selector.split(',')) {
+        if (RegExp(r'\.lt-message(?![\w-])').hasMatch(raw.trim())) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /// 取 HTML 的可见文本（去掉标签 / style / script，解码常见实体）。
+  static String plainTextFromHtml(String html) => _visibleText(html);
+
+  /// 消息里唯一的 http(s) 链接；0 个或多个时返回 null。
+  static String? singleHttpLink(String text) {
+    final re = RegExp("https?://[^\\s<>\"'`]+", caseSensitive: false);
+    final links = <String>{};
+    for (final match in re.allMatches(text)) {
+      var link = match.group(0)!.trim();
+      // 紧贴中文标点 / 句末标点时去掉尾随符号（URL 本身允许括号，保守处理）。
+      link = link.replaceFirst(RegExp(r'[.,;:!?，。；：！？）)】》]+$'), '');
+      if (link.isEmpty) continue;
+      final uri = Uri.tryParse(link);
+      if (uri == null) continue;
+      final scheme = uri.scheme.toLowerCase();
+      if (scheme != 'http' && scheme != 'https') continue;
+      links.add(link);
+    }
+    return links.length == 1 ? links.first : null;
   }
 
   /// 纯文本 → 安全 HTML 片段：转义标记字符，换行变成 `<br>`。
   ///
-  /// 主题绑定后纯文本也要进 WebView；不转义的话 `a < b` 会被当成标签。
+  /// 用户 CSS 自定义气泡时纯文本也要进 WebView；不转义的话 `a < b`
+  /// 会被当成标签。
   static String escapePlainTextAsHtml(String text) {
     final escaped = text
         .replaceAll('&', '&amp;')

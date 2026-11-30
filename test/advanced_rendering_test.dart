@@ -157,21 +157,47 @@ void main() {
   });
 
   group('主题绑定后的 HTML 气泡', () {
-    test('纯文本在主题绑定时也走 HTML；总开关关着永远不走', () {
+    test('主题绑定不再强制纯文本走 HTML；用户气泡 CSS 才走图片渲染', () {
       const plain = '普通一句话\n第二行';
+      // 场景 / 内置主题由 FlutterBubbleStyle 映射，不再为纯文本建 WebView。
       expect(
         AdvancedRendering.shouldRenderMessageHtml(
           text: plain,
           advancedRenderingEnabled: true,
           themeBound: true,
+          themeCss: CustomThemeStore.sceneBubbleCss,
+        ),
+        isFalse,
+      );
+      // 用户自己写了 .lt-message，无法可靠映射 → 图片渲染。
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: plain,
+          advancedRenderingEnabled: true,
+          themeBound: true,
+          themeIsUserCss: true,
+          themeCss: '.lt-message { color: red; }',
         ),
         isTrue,
+      );
+      // 只画页面背景的用户主题仍走 Flutter。
+      expect(
+        AdvancedRendering.shouldRenderMessageHtml(
+          text: plain,
+          advancedRenderingEnabled: true,
+          themeBound: true,
+          themeIsUserCss: true,
+          themeCss: 'html.lt-chat-bg { background: #123456; }',
+        ),
+        isFalse,
       );
       expect(
         AdvancedRendering.shouldRenderMessageHtml(
           text: plain,
           advancedRenderingEnabled: false,
           themeBound: true,
+          themeIsUserCss: true,
+          themeCss: '.lt-message { color: red; }',
         ),
         isFalse,
       );
@@ -192,6 +218,18 @@ void main() {
       );
       expect(AdvancedRendering.looksLikeHtml(plain), isFalse);
       expect(AdvancedRendering.looksLikeHtml('<p>段落</p>'), isTrue);
+      expect(
+        AdvancedRendering.themeCssStylesBubbles(
+          '.lt-message.lt-user { color: red; }',
+        ),
+        isTrue,
+      );
+      expect(
+        AdvancedRendering.themeCssStylesBubbles(
+          '/* .lt-message{} */ html.lt-chat-bg { background: #123; }',
+        ),
+        isFalse,
+      );
     });
 
     test('纯文本转义 < > & 引号，并把换行变成 <br>', () {
