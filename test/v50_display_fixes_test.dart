@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:litetavern/screens/chat_page_route.dart';
 import 'package:litetavern/services/advanced_rendering.dart';
 import 'package:litetavern/services/bubble_style.dart';
 import 'package:litetavern/services/chat_background_cache.dart';
@@ -12,6 +13,7 @@ import 'package:litetavern/services/chat_layout.dart';
 import 'package:litetavern/services/custom_themes.dart';
 import 'package:litetavern/services/html_bubble_renderer.dart';
 import 'package:litetavern/services/storage.dart';
+import 'package:litetavern/widgets/frosted_chrome.dart';
 import 'package:litetavern/widgets/rich_message_text.dart';
 
 void main() {
@@ -476,6 +478,113 @@ void main() {
         ),
         isNull,
       );
+    });
+  });
+
+  group('聊天背景兜底与路由', () {
+    test('场景兜底色为不透明深色，不是浅色 scaffold 奶油色', () {
+      const fallback = ChatBackground.sceneFallbackColor;
+      expect(fallback.a, 1.0);
+      expect(fallback.computeLuminance(), lessThan(0.12));
+      expect(fallback, isNot(const Color(0xFFFAF9F6)));
+      expect(fallback, isNot(ThemeData.light().scaffoldBackgroundColor));
+    });
+
+    test('AR 开 + 首帧有背景：聊天路由 opaque 且零时长无淡入', () {
+      final route = buildChatRoute<void>(
+        builder: (_) => const SizedBox.shrink(),
+        convId: 'chat-route',
+        advancedRenderingEnabled: true,
+      );
+      expect(route, isA<PageRouteBuilder<void>>());
+      final pageRoute = route as PageRoute<void>;
+      expect(pageRoute.opaque, isTrue);
+      expect(pageRoute.transitionDuration, Duration.zero);
+      expect(pageRoute.reverseTransitionDuration, Duration.zero);
+    });
+
+    test('AR 关 / 记住无背景：回退 MaterialPageRoute', () {
+      final off = buildChatRoute<void>(
+        builder: (_) => const SizedBox.shrink(),
+        convId: 'chat-route',
+        advancedRenderingEnabled: false,
+      );
+      expect(off, isA<MaterialPageRoute<void>>());
+      expect((off as PageRoute<void>).opaque, isTrue);
+
+      ChatBackgroundCache.instance.resolveForChat(
+        convId: 'chat-none-route',
+        theme: null,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      final noBackground = buildChatRoute<void>(
+        builder: (_) => const SizedBox.shrink(),
+        convId: 'chat-none-route',
+        advancedRenderingEnabled: true,
+      );
+      expect(noBackground, isA<MaterialPageRoute<void>>());
+    });
+
+    test('convId 规则与 ChatScreenState 一致', () {
+      expect(chatConvIdFor(charId: 'card-1'), 'card-1');
+      expect(chatConvIdFor(groupId: 'g1'), Storage.groupConvId('g1'));
+      expect(chatConvIdFor(charId: 'card-1', convId: 'explicit'), 'explicit');
+    });
+  });
+
+  group('磨砂 chrome 材质', () {
+    test('sigma 固定；场景玻璃是深色半透明，不是实心白/黑卡片', () {
+      expect(FrostedChromeMaterial.blurSigma, 32);
+      expect(FrostedChromeMaterial.sceneFill.a, greaterThanOrEqualTo(0.45));
+      expect(FrostedChromeMaterial.sceneFill.a, lessThan(0.72));
+      expect(FrostedChromeMaterial.sceneFill.computeLuminance(), lessThan(0.2));
+      expect(FrostedChromeMaterial.lightFill.a, lessThan(0.8));
+      expect(FrostedChromeMaterial.darkFill.a, lessThan(0.8));
+      expect(FrostedChromeMaterial.lightFill.a, greaterThanOrEqualTo(0.55));
+      expect(FrostedChromeMaterial.darkFill.a, greaterThanOrEqualTo(0.5));
+      expect(
+        FrostedChromeMaterial.lightHairline,
+        const Color.fromRGBO(0, 0, 0, 0.14),
+      );
+      expect(
+        FrostedChromeMaterial.darkHairline,
+        const Color.fromRGBO(255, 255, 255, 0.18),
+      );
+    });
+
+    test('有场景照片时浅色主题也走 sceneFill，描边用浅发丝', () {
+      expect(
+        FrostedChromeMaterial.fill(dark: false, scene: true),
+        FrostedChromeMaterial.sceneFill,
+      );
+      expect(
+        FrostedChromeMaterial.fill(dark: true, scene: true),
+        FrostedChromeMaterial.sceneFill,
+      );
+      expect(
+        FrostedChromeMaterial.fill(dark: false),
+        FrostedChromeMaterial.lightFill,
+      );
+      expect(
+        FrostedChromeMaterial.fill(dark: true),
+        FrostedChromeMaterial.darkFill,
+      );
+      expect(
+        FrostedChromeMaterial.hairline(dark: false, scene: true),
+        FrostedChromeMaterial.darkHairline,
+      );
+      expect(
+        FrostedChromeMaterial.hairline(dark: false),
+        FrostedChromeMaterial.lightHairline,
+      );
+      final deco = FrostedChromeMaterial.decoration(
+        dark: false,
+        scene: true,
+        borderRadius: BorderRadius.circular(22),
+      );
+      expect(deco.color, FrostedChromeMaterial.sceneFill);
+      expect(deco.border, isNotNull);
     });
   });
 

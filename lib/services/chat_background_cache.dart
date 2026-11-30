@@ -18,6 +18,13 @@ class ChatBackground {
   /// 显式「不使用自定义主题」：没有背景层。
   static const ChatBackground none = ChatBackground(active: false);
 
+  /// 场景照片首帧 / 解码中铺在下面的不透明深色兜底。
+  ///
+  /// 取图书馆 JPEG 的暗部颜色（亮度远低于 0.1）：图片还没解出第一帧、
+  /// 或 `Image` 的 frameBuilder 拿到 `frame == null` 时，露出的必须是这个
+  /// 深色，而**绝不能**是浅色主题的 scaffold 奶油色（会与照片混成一片白）。
+  static const Color sceneFallbackColor = Color(0xFF1A1512);
+
   final ImageProvider? provider;
 
   /// 内置场景：Flutter 直接按 asset 铺图，不再等 base64 data URI。

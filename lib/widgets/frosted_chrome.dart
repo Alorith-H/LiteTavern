@@ -1,0 +1,106 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:flutter/material.dart';
+
+/// 浮动磨砂 chrome（顶栏胶囊 + 输入胶囊）的唯一材质来源。
+///
+/// 顶栏按钮 / 标题胶囊与输入胶囊必须共用这里的 sigma、填充和描边，
+/// 否则两处会随着后续微调漂移。只使用 Flutter 的 [BackdropFilter]，
+/// 不引入任何第三方玻璃 / liquid-glass 库。
+abstract final class FrostedChromeMaterial {
+  const FrostedChromeMaterial._();
+
+  /// 背景模糊半径：24–40 区间内取 32，足够打散底下的气泡文字。
+  static const double blurSigma = 32;
+
+  /// 浅色、没有场景照片时的霜面。低于 0.88，避免看起来像实心白卡片。
+  static const Color lightFill = Color.fromRGBO(250, 249, 246, 0.72);
+
+  /// 深色、没有场景照片时的霜面。
+  static const Color darkFill = Color.fromRGBO(20, 18, 22, 0.66);
+
+  /// 有场景 / 聊天背景照片时的霜面：深色倾向、让照片颜色透一点出来，
+  /// 再靠 sigma 32 把底下气泡文字打散。浅色主题也走这一路，
+  /// 否则 0.88 暖白会在深色图书馆上变成一块塑料白牌。
+  static const Color sceneFill = Color.fromRGBO(22, 17, 15, 0.64);
+
+  /// 发丝描边：比旧版略明显，给霜面留一圈边缘。
+  static const Color lightHairline = Color.fromRGBO(0, 0, 0, 0.14);
+  static const Color darkHairline = Color.fromRGBO(255, 255, 255, 0.18);
+
+  static Color fill({required bool dark, bool scene = false}) {
+    if (scene) return sceneFill;
+    return dark ? darkFill : lightFill;
+  }
+
+  static Color hairline({required bool dark, bool scene = false}) {
+    if (scene || dark) return darkHairline;
+    return lightHairline;
+  }
+
+  static BoxDecoration decoration({
+    required bool dark,
+    required BorderRadius borderRadius,
+    bool scene = false,
+  }) {
+    return BoxDecoration(
+      color: fill(dark: dark, scene: scene),
+      borderRadius: borderRadius,
+      border: Border.all(
+        color: hairline(dark: dark, scene: scene),
+      ),
+    );
+  }
+}
+
+/// 共用磨砂玻璃面：把同一套材质套到任意圆角 child 上。
+///
+/// 顶栏的圆返回钮 / 胶囊标题 / 圆更多钮，以及输入栏胶囊都走这个 widget；
+/// 只有 AR 打开时才使用，AR 关着仍用原来的不透明 AppBar / 胶囊。
+class FrostedChrome extends StatelessWidget {
+  const FrostedChrome({
+    super.key,
+    required this.borderRadius,
+    required this.dark,
+    required this.child,
+    this.scene = false,
+    this.padding,
+    this.constraints,
+  });
+
+  final BorderRadius borderRadius;
+  final bool dark;
+  final bool scene;
+  final Widget child;
+  final EdgeInsetsGeometry? padding;
+  final BoxConstraints? constraints;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget content = child;
+    if (padding != null || constraints != null) {
+      content = Container(
+        padding: padding,
+        constraints: constraints,
+        child: content,
+      );
+    }
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(
+          sigmaX: FrostedChromeMaterial.blurSigma,
+          sigmaY: FrostedChromeMaterial.blurSigma,
+        ),
+        child: DecoratedBox(
+          decoration: FrostedChromeMaterial.decoration(
+            dark: dark,
+            scene: scene,
+            borderRadius: borderRadius,
+          ),
+          child: content,
+        ),
+      ),
+    );
+  }
+}

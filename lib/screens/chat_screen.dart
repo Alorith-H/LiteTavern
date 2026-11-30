@@ -1,7 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:ui' show ImageFilter;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -61,11 +61,13 @@ import '../widgets/message_trash_sheet.dart';
 import '../widgets/html_bubble_image.dart';
 import '../widgets/html_message_view.dart';
 import '../widgets/import_report_dialog.dart';
+import 'chat_page_route.dart';
 import 'chat_tree_screen.dart';
 import 'custom_themes_screen.dart';
 import 'memory_screen.dart';
 import 'group_host_screen.dart';
 import '../widgets/common.dart';
+import '../widgets/frosted_chrome.dart';
 import '../widgets/reply_suggestions_bar.dart';
 import '../widgets/rich_message_text.dart';
 import '../widgets/sheet_menu.dart';
@@ -210,6 +212,22 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// 胶囊内 + / 麦克风 / 发送的圆直径：4 + 36 + 4 = 44。
   static const double _composerControlSize = 36;
+
+  /// 浮动顶栏几何：上 6 + 40 按钮 + 下 8 = 54（不含状态栏）。
+  static const double _floatingHeaderTopGap = 6;
+  static const double _floatingHeaderButtonSize = 40;
+  static const double _floatingHeaderBottomGap = 8;
+
+  /// AR 开时列表第一颗完整气泡与顶栏盒子之间额外留出的呼吸位。
+  static const double _listTopGapBelowHeader = 24;
+
+  /// AR 开时最后一条气泡 / test-model 标签与输入栏保留区之间的额外空隙。
+  static const double _listBottomGapAboveComposer = 28;
+
+  /// 顶 / 底渐隐 scrim 的过渡尾巴（dp），避免正文贴着 chrome 被硬切。
+  static const double _topScrimFade = 24;
+  static const double _bottomScrimFade = 28;
+
   List<MemoryFact> _memories = const [];
   bool _listening = false;
   Dictation? _dictation;
@@ -3796,8 +3814,26 @@ class _ChatScreenState extends State<ChatScreen> {
     final composerReserve =
         _floatingBarHeight ??
         (_floatingBarFallbackHeight + media.padding.bottom);
-    final listBottomPadding = composerReserve + 12;
+    // AR 开时在输入栏保留区之上再留一段空隙，让末条气泡和 test-model
+    // 标签停在胶囊上方，由底部 scrim 接住这段过渡。AR 关保持 v0.47 的 +12。
+    final listBottomPadding =
+        composerReserve + (frostedChrome ? _listBottomGapAboveComposer : 12.0);
     final htmlBottomInset = composerReserve;
+    // 顶栏盒子底边（不含状态栏）与列表顶部留白。首颗完整气泡要明显低于
+    // 顶栏胶囊，列表滚到最顶时也不能钻进 pills 后面。
+    final headerBoxBottom =
+        media.padding.top +
+        _floatingHeaderTopGap +
+        _floatingHeaderButtonSize +
+        _floatingHeaderBottomGap;
+    final listTopPadding = frostedChrome
+        ? headerBoxBottom + _listTopGapBelowHeader
+        : 12.0;
+    // 短 scrim 的颜色：有场景照片时用场景兜底深色（绝不是浅色奶油），
+    // 没有照片的 AR 主题 / 深色主题则跟随 scaffold 底色。
+    final scrimColor = backgroundProvider != null
+        ? ChatBackground.sceneFallbackColor
+        : Theme.of(context).scaffoldBackgroundColor;
     _scheduleFloatingBarMeasure();
 
     final darkChrome =
@@ -3818,8 +3854,13 @@ class _ChatScreenState extends State<ChatScreen> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: Scaffold(
-        backgroundColor: (showChatBackground || frostedChrome)
-            ? Colors.transparent
+        // 背景层必须从第一帧就不透明：透明 scaffold 会让 Material 路由
+        // 在转场时把上一页（浅色 HomeScreen）混进来。AR 关时保持 v0.47
+        // 的 null（主题 scaffold，不画图书馆）。
+        backgroundColor: showChatBackground
+            ? ChatBackground.sceneFallbackColor
+            : frostedChrome
+            ? Theme.of(context).scaffoldBackgroundColor
             : null,
         extendBodyBehindAppBar: frostedChrome,
         appBar: frostedChrome
@@ -3923,7 +3964,12 @@ class _ChatScreenState extends State<ChatScreen> {
                       children: [
                         Positioned.fill(
                           child: ColoredBox(
-                            color: Theme.of(context).scaffoldBackgroundColor,
+                            // 有照片时：解码前 / 解码失败露出的必须是深色兜底，
+                            // 不能是浅色主题的 scaffold 奶油色。纯 CSS 主题没有
+                            // 照片，继续用主题底色（小说纸面等不受影响）。
+                            color: backgroundProvider != null
+                                ? ChatBackground.sceneFallbackColor
+                                : Theme.of(context).scaffoldBackgroundColor,
                           ),
                         ),
                         // 场景 JPEG 仍由 Flutter 铺满；内置主题直接用 AssetImage，
@@ -3936,6 +3982,14 @@ class _ChatScreenState extends State<ChatScreen> {
                               fit: BoxFit.cover,
                               alignment: Alignment.center,
                               gaplessPlayback: true,
+                              // 不要任何淡入：第一帧就交出 child。图片没解出来时
+                              // 由上面的深色 ColoredBox 兜底，而不是透出浅色。
+                              frameBuilder: (
+                                _,
+                                child,
+                                frame,
+                                wasSynchronouslyLoaded,
+                              ) => child,
                               excludeFromSemantics: true,
                               errorBuilder: (_, _, _) =>
                                   const SizedBox.shrink(),
@@ -3999,9 +4053,7 @@ class _ChatScreenState extends State<ChatScreen> {
                         controller: _scrollCtrl,
                         padding: EdgeInsets.fromLTRB(
                           14,
-                          frostedChrome
-                              ? media.padding.top + 6 + 40 + 8 + 10
-                              : 12,
+                          frostedChrome ? listTopPadding : 12,
                           14,
                           listBottomPadding,
                         ),
@@ -4059,6 +4111,13 @@ class _ChatScreenState extends State<ChatScreen> {
                 backgroundColor: scheme.surface,
                 bottomInset: htmlBottomInset,
               ),
+            // 短渐隐 scrim：盖在列表上、浮动顶栏 / 输入胶囊之下（都在后面
+            // 才入 Stack）。只压住状态栏 + 顶栏盒子 + 短尾巴，以及输入栏
+            // 保留区 + 短尾巴，绝不铺满整屏。IgnorePointer 保证滚动 / 点击。
+            if (frostedChrome) ...[
+              _buildTopScrim(scrimColor, media.padding.top),
+              _buildBottomScrim(scrimColor, composerReserve),
+            ],
             // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
             Positioned(
               left: 0,
@@ -4074,6 +4133,84 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: _buildFloatingHeader(scheme),
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  /// 顶部短 scrim：很浅地压暗状态栏 + 顶栏盒子，再用 24dp 渐隐收尾。
+  /// 不能铺实色长条，否则图书馆照片会被切成一块深色矩形。
+  /// 只在 AR 开时入 Stack；位于列表之上、浮动顶栏之下。
+  Widget _buildTopScrim(Color color, double statusBarInset) {
+    final solidHeight =
+        statusBarInset +
+        _floatingHeaderTopGap +
+        _floatingHeaderButtonSize +
+        _floatingHeaderBottomGap;
+    final height = solidHeight + _topScrimFade;
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      height: height,
+      child: IgnorePointer(
+        // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
+        // ClipRect + BackdropFilter 把滚到顶栏下的文字打散，再浅浅压暗；
+        // 不是整页玻璃，照片仍从胶囊缝隙里透出来。
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    color.withValues(alpha: 0.42),
+                    color.withValues(alpha: 0.50),
+                    color.withValues(alpha: 0),
+                  ],
+                  stops: [0, solidHeight / height, 1],
+                ),
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 底部短 scrim：输入栏保留区只做浅压暗，再用 28dp 向上渐隐。
+  /// 不能铺实色长条，否则照片底部会变成一块深色矩形。
+  /// 只在 AR 开时入 Stack；位于列表之上、浮动输入胶囊之下。
+  Widget _buildBottomScrim(Color color, double composerReserve) {
+    final height = composerReserve + _bottomScrimFade;
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: height,
+      child: IgnorePointer(
+        child: ClipRect(
+          child: BackdropFilter(
+            filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    color.withValues(alpha: 0),
+                    color.withValues(alpha: 0.40),
+                    color.withValues(alpha: 0.28),
+                  ],
+                  stops: [0, _bottomScrimFade / height, 1],
+                ),
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
         ),
       ),
     );
@@ -5139,7 +5276,8 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 切换到另一段聊天（替换当前路由，返回键不会回到旧聊天）
   void _openChat(ChatInfo info) {
     if (info.id == _convId) return;
-    final route = MaterialPageRoute<void>(
+    final route = buildChatRoute<void>(
+      convId: info.id,
       builder: (_) => _isGroup
           ? ChatScreen.group(
               groupId: widget.groupId!,
@@ -5335,32 +5473,33 @@ class _ChatScreenState extends State<ChatScreen> {
     return '${two(t.month)}-${two(t.day)} $hm';
   }
 
-  /// 磨砂玻璃底：给浮动顶栏按钮 / 标题胶囊 / 半透明输入栏用。
-  /// 只用 Flutter BackdropFilter，不写 WebView CSS backdrop-filter。
+  /// 当前这帧是否铺了场景 / 聊天背景照片（与 build 里的 showChatBackground 一致）。
+  bool get _sceneBackgroundActive {
+    if (!AppSettings.advancedRenderingEnabled) return false;
+    final planned = ChatBackgroundCache.instance.planForBuild(
+      advancedRenderingEnabled: true,
+      resolved: _backgroundResolved,
+      resolvedBackground: _chatBackground,
+      initial: _initialBackground,
+    );
+    // 只有真正铺了场景照片时才走深色玻璃；清爽 / 小说 / 高亮没有
+    // JPEG，不能因为 ChatBackground.active 就把浅色页面配成深色胶囊。
+    return planned?.provider != null;
+  }
+
+  /// 磨砂玻璃底：给浮动顶栏按钮 / 标题胶囊 / 输入栏用。
+  /// 材质统一走 [FrostedChrome]，和输入胶囊共用同一套 sigma / 填充 / 描边。
   Widget _frostedGlass({
     required BorderRadius borderRadius,
     required Widget child,
     required bool dark,
+    bool scene = false,
   }) {
-    final fill = dark
-        ? const Color.fromRGBO(20, 18, 22, 0.48)
-        : const Color.fromRGBO(255, 255, 255, 0.55);
-    final hairline = dark
-        ? Colors.white.withValues(alpha: 0.12)
-        : Colors.black.withValues(alpha: 0.08);
-    return ClipRRect(
+    return FrostedChrome(
       borderRadius: borderRadius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: fill,
-            borderRadius: borderRadius,
-            border: Border.all(color: hairline),
-          ),
-          child: child,
-        ),
-      ),
+      dark: dark,
+      scene: scene,
+      child: child,
     );
   }
 
@@ -5368,6 +5507,12 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 背景（含状态栏区域）从缝隙里透出来；消息上滑时从顶栏背后经过。
   Widget _buildFloatingHeader(ColorScheme scheme) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final scene = _sceneBackgroundActive;
+    final glassDark = dark || scene;
+    final onGlass = glassDark ? const Color(0xFFF5F2EE) : scheme.onSurface;
+    final onGlassVariant = glassDark
+        ? const Color(0xFFD8D2CC)
+        : scheme.onSurfaceVariant;
     final card = _card;
     const radius = BorderRadius.all(Radius.circular(22));
     Widget circle({
@@ -5378,6 +5523,7 @@ class _ChatScreenState extends State<ChatScreen> {
       final btn = _frostedGlass(
         borderRadius: radius,
         dark: dark,
+        scene: scene,
         child: SizedBox(
           width: 40,
           height: 40,
@@ -5397,9 +5543,10 @@ class _ChatScreenState extends State<ChatScreen> {
       _chatTitle.trim().isEmpty ? '加载中…' : _chatTitle,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
-      style: const TextStyle(
+      style: TextStyle(
         fontSize: AppType.chatTitle,
         fontWeight: FontWeight.w700,
+        color: onGlass,
       ),
     );
 
@@ -5410,11 +5557,7 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Row(
           children: [
             circle(
-              icon: Icon(
-                Icons.arrow_back_outlined,
-                size: 22,
-                color: scheme.onSurface,
-              ),
+              icon: Icon(Icons.arrow_back_outlined, size: 22, color: onGlass),
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               onTap: () => Navigator.of(context).maybePop(),
             ),
@@ -5425,17 +5568,14 @@ class _ChatScreenState extends State<ChatScreen> {
                 child: _frostedGlass(
                   borderRadius: radius,
                   dark: dark,
+                  scene: scene,
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(6, 6, 10, 6),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         if (_isGroup)
-                          Icon(
-                            Icons.groups_outlined,
-                            size: 28,
-                            color: scheme.onSurface,
-                          )
+                          Icon(Icons.groups_outlined, size: 28, color: onGlass)
                         else if (card != null)
                           GestureDetector(
                             onTap: _editCharacter,
@@ -5458,7 +5598,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 Icon(
                                   Icons.expand_more_outlined,
                                   size: 18,
-                                  color: scheme.onSurfaceVariant,
+                                  color: onGlassVariant,
                                 ),
                               ],
                             ),
@@ -5472,11 +5612,7 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
             const SizedBox(width: 8),
             circle(
-              icon: Icon(
-                Icons.more_vert_outlined,
-                size: 22,
-                color: scheme.onSurface,
-              ),
+              icon: Icon(Icons.more_vert_outlined, size: 22, color: onGlass),
               tooltip: '更多',
               onTap: _showMenu,
             ),
@@ -5614,175 +5750,160 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 发送钮在胶囊内右侧；相册、替我说一句、生成建议都收进「+」菜单。
   Widget _buildComposerRow(ColorScheme scheme) {
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final scene = _sceneBackgroundActive;
+    final glassDark = dark || (AppSettings.advancedRenderingEnabled && scene);
+    final onGlass = glassDark ? const Color(0xFFF5F2EE) : scheme.onSurface;
+    final onGlassVariant = glassDark
+        ? const Color(0xFFD8D2CC)
+        : scheme.onSurfaceVariant;
     final busy = _generating || _summarizing;
     final pillColor = dark ? const Color(0xFF2A2824) : Colors.white;
-    final circleColor = dark
+    final circleColor = glassDark
         ? const Color(0xFF3A3733)
         : const Color(0xFFF0EFEC);
     final disabledFill = circleColor.withValues(alpha: 0.55);
     final frosted = AppSettings.advancedRenderingEnabled;
     final controlFill = frosted
-        ? circleColor.withValues(alpha: dark ? 0.45 : 0.55)
+        ? circleColor.withValues(alpha: glassDark ? 0.45 : 0.55)
         : circleColor;
 
-    final pill = Container(
-      constraints: const BoxConstraints(minHeight: _composerPillHeight),
-      padding: const EdgeInsets.all(_composerPillPadding),
-      decoration: frosted
-          ? BoxDecoration(
-              color: dark
-                  ? const Color.fromRGBO(20, 18, 22, 0.48)
-                  : const Color.fromRGBO(255, 255, 255, 0.55),
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.12)
-                    : Colors.black.withValues(alpha: 0.08),
-              ),
-            )
-          : BoxDecoration(
-              color: pillColor,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: dark
-                    ? Colors.white.withValues(alpha: 0.06)
-                    : Colors.black.withValues(alpha: 0.05),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
-                  blurRadius: dark ? 16 : 12,
-                  offset: const Offset(0, 3),
-                ),
-              ],
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        PopupMenuButton<_ComposerAction>(
+          enabled: !busy,
+          tooltip: '添加',
+          offset: const Offset(0, -8),
+          onSelected: (action) {
+            switch (action) {
+              case _ComposerAction.album:
+                _pickChatImage();
+                break;
+              case _ComposerAction.impersonate:
+                _impersonate();
+                break;
+              case _ComposerAction.suggestions:
+                _suggestReplies();
+                break;
+            }
+          },
+          itemBuilder: (context) => _composerMenuItems(scheme),
+          child: Container(
+            width: _composerControlSize,
+            height: _composerControlSize,
+            decoration: BoxDecoration(
+              color: busy ? disabledFill : controlFill,
+              shape: BoxShape.circle,
             ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          PopupMenuButton<_ComposerAction>(
-            enabled: !busy,
-            tooltip: '添加',
-            offset: const Offset(0, -8),
-            onSelected: (action) {
-              switch (action) {
-                case _ComposerAction.album:
-                  _pickChatImage();
-                  break;
-                case _ComposerAction.impersonate:
-                  _impersonate();
-                  break;
-                case _ComposerAction.suggestions:
-                  _suggestReplies();
-                  break;
-              }
-            },
-            itemBuilder: (context) => _composerMenuItems(scheme),
-            child: Container(
-              width: _composerControlSize,
-              height: _composerControlSize,
-              decoration: BoxDecoration(
-                color: busy ? disabledFill : controlFill,
-                shape: BoxShape.circle,
-              ),
-              child: Icon(
-                Icons.add,
-                size: 20,
-                color: busy
-                    ? scheme.onSurfaceVariant.withValues(alpha: 0.4)
-                    : scheme.onSurface,
-              ),
+            child: Icon(
+              Icons.add,
+              size: 20,
+              color: busy ? onGlassVariant.withValues(alpha: 0.4) : onGlass,
             ),
           ),
-          Expanded(
-            child: TextField(
-              controller: _inputCtrl,
-              minLines: 1,
-              maxLines: 5,
-              textInputAction: TextInputAction.newline,
-              // 全局 InputDecorationTheme 是 filled + 10px 描边，
-              // 这里必须全部关掉：文字直接落在胶囊面上。
-              decoration: InputDecoration(
-                hintText: '说点什么…',
-                filled: false,
-                isDense: true,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                disabledBorder: InputBorder.none,
-                errorBorder: InputBorder.none,
-                focusedErrorBorder: InputBorder.none,
-                // isCollapsed 去掉 InputDecorator 的额外最小高度，
-                // 避免单行输入把 44dp 胶囊撑到约 50dp。
-                isCollapsed: true,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 9,
-                ),
-                hintStyle: TextStyle(
-                  fontSize: 15,
-                  height: 1.2,
-                  color: dark
-                      ? scheme.onSurfaceVariant
-                      : const Color(0xFF8E8A83),
-                ),
+        ),
+        Expanded(
+          child: TextField(
+            controller: _inputCtrl,
+            minLines: 1,
+            maxLines: 5,
+            textInputAction: TextInputAction.newline,
+            // 全局 InputDecorationTheme 是 filled + 10px 描边，
+            // 这里必须全部关掉：文字直接落在胶囊面上。
+            decoration: InputDecoration(
+              hintText: '说点什么…',
+              filled: false,
+              isDense: true,
+              border: InputBorder.none,
+              enabledBorder: InputBorder.none,
+              focusedBorder: InputBorder.none,
+              disabledBorder: InputBorder.none,
+              errorBorder: InputBorder.none,
+              focusedErrorBorder: InputBorder.none,
+              // isCollapsed 去掉 InputDecorator 的额外最小高度，
+              // 避免单行输入把 44dp 胶囊撑到约 50dp。
+              isCollapsed: true,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 9,
               ),
-              style: TextStyle(
+              hintStyle: TextStyle(
                 fontSize: 15,
                 height: 1.2,
-                color: scheme.onSurface,
+                color: glassDark ? onGlassVariant : const Color(0xFF8E8A83),
               ),
-              // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
-              onChanged: (_) => _syncInputEmpty(),
-              onSubmitted: (_) => _send(),
             ),
+            style: TextStyle(fontSize: 15, height: 1.2, color: onGlass),
+            // 只在「空 ↔ 非空」翻转时通知发送按钮，打字不整页 setState
+            onChanged: (_) => _syncInputEmpty(),
+            onSubmitted: (_) => _send(),
           ),
-          IconButton(
-            onPressed: busy ? null : _toggleSpeech,
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(
-              width: _composerControlSize,
-              height: _composerControlSize,
-            ),
-            tooltip: _listening ? '停止听写' : '语音输入',
-            style: IconButton.styleFrom(
-              backgroundColor: _listening ? scheme.primary : controlFill,
-              foregroundColor: _listening
-                  ? scheme.onPrimary
-                  : scheme.onSurfaceVariant,
-              disabledBackgroundColor: disabledFill,
-              disabledForegroundColor: scheme.onSurfaceVariant.withValues(
-                alpha: 0.4,
-              ),
-              // 36dp 视觉尺寸即是布局尺寸，否则 48dp 点击区会把胶囊撑高。
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              shape: const CircleBorder(),
-            ),
-            icon: Icon(
-              _listening ? Icons.mic : Icons.mic_none_outlined,
-              size: 18,
-            ),
+        ),
+        IconButton(
+          onPressed: busy ? null : _toggleSpeech,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(
+            width: _composerControlSize,
+            height: _composerControlSize,
           ),
-          const SizedBox(width: 4),
-          // 发送钮：胶囊内右侧 36dp 圆形，与 + / 麦克风底对齐。
-          ValueListenableBuilder<bool>(
-            valueListenable: _inputEmpty,
-            builder: (context, empty, _) => _buildComposerSend(
-              scheme,
-              dark: dark,
-              empty: empty,
-              busy: busy,
-            ),
+          tooltip: _listening ? '停止听写' : '语音输入',
+          style: IconButton.styleFrom(
+            backgroundColor: _listening ? scheme.primary : controlFill,
+            foregroundColor: _listening ? scheme.onPrimary : onGlassVariant,
+            disabledBackgroundColor: disabledFill,
+            disabledForegroundColor: onGlassVariant.withValues(alpha: 0.4),
+            // 36dp 视觉尺寸即是布局尺寸，否则 48dp 点击区会把胶囊撑高。
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: const CircleBorder(),
           ),
-        ],
-      ),
+          icon: Icon(
+            _listening ? Icons.mic : Icons.mic_none_outlined,
+            size: 18,
+          ),
+        ),
+        const SizedBox(width: 4),
+        // 发送钮：胶囊内右侧 36dp 圆形，与 + / 麦克风底对齐。
+        ValueListenableBuilder<bool>(
+          valueListenable: _inputEmpty,
+          builder: (context, empty, _) => _buildComposerSend(
+            scheme,
+            dark: glassDark,
+            empty: empty,
+            busy: busy,
+          ),
+        ),
+      ],
     );
-    if (!frosted) return pill;
-    return ClipRRect(
+    if (!frosted) {
+      return Container(
+        constraints: const BoxConstraints(minHeight: _composerPillHeight),
+        padding: const EdgeInsets.all(_composerPillPadding),
+        decoration: BoxDecoration(
+          color: pillColor,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.06)
+                : Colors.black.withValues(alpha: 0.05),
+          ),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? 0.38 : 0.09),
+              blurRadius: dark ? 16 : 12,
+              offset: const Offset(0, 3),
+            ),
+          ],
+        ),
+        child: row,
+      );
+    }
+    return FrostedChrome(
       borderRadius: BorderRadius.circular(28),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-        child: pill,
-      ),
+      dark: dark,
+      scene: scene,
+      constraints: const BoxConstraints(minHeight: _composerPillHeight),
+      padding: const EdgeInsets.all(_composerPillPadding),
+      child: row,
     );
   }
 

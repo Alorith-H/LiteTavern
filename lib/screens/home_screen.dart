@@ -22,6 +22,7 @@ import '../widgets/segmented_toggle.dart';
 import '../widgets/update_flow.dart';
 import 'card_creator_screen.dart';
 import 'card_market_screen.dart';
+import 'chat_page_route.dart';
 import 'chat_screen.dart';
 import 'character_edit_screen.dart';
 import 'create_group_screen.dart';
@@ -86,15 +87,20 @@ class _HomeScreenState extends State<HomeScreen> {
     final q = _query.trim().toLowerCase();
     if (q.isEmpty) return _characters;
     return _characters
-        .where((c) =>
-            c.name.toLowerCase().contains(q) ||
-            c.description.toLowerCase().contains(q))
+        .where(
+          (c) =>
+              c.name.toLowerCase().contains(q) ||
+              c.description.toLowerCase().contains(q),
+        )
         .toList();
   }
 
   Future<void> _openChat(CharacterCard card) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatScreen(charId: card.id)),
+      buildChatRoute<void>(
+        builder: (_) => ChatScreen(charId: card.id),
+        convId: chatConvIdFor(charId: card.id),
+      ),
     );
     // 从聊天/编辑返回后刷新（可能被编辑或删除）
     _reload();
@@ -106,7 +112,8 @@ class _HomeScreenState extends State<HomeScreen> {
       final result = await pickFilesWithExtensions(['png', 'json', 'charx']);
       if (result == null || result.files.isEmpty) return;
       final file = result.files.single;
-      final bytes = file.bytes ??
+      final bytes =
+          file.bytes ??
           (file.path != null ? await File(file.path!).readAsBytes() : null);
       if (bytes == null) {
         throw const FormatException('读取文件失败');
@@ -115,18 +122,15 @@ class _HomeScreenState extends State<HomeScreen> {
       if (bytes.length > _maxImportBytes) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('这个文件太大了（超过 50MB），请检查是不是选错了文件'),
-          ),
+          const SnackBar(content: Text('这个文件太大了（超过 50MB），请检查是不是选错了文件')),
         );
         return;
       }
       await _importBytes(bytes, file.name);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('这不是有效的角色卡文件')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('这不是有效的角色卡文件')));
     }
   }
 
@@ -137,17 +141,15 @@ class _HomeScreenState extends State<HomeScreen> {
     final card = imported.card;
     await _reload();
     if (!mounted) return;
-    if (imported.report.hasWarnings || imported.report.fit != ImportFit.usable) {
+    if (imported.report.hasWarnings ||
+        imported.report.fit != ImportFit.usable) {
       await showImportReportDialog(context, imported.report);
       if (!mounted) return;
     }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text('已导入角色「${card.name}」'),
-        action: SnackBarAction(
-          label: '去聊天',
-          onPressed: () => _openChat(card),
-        ),
+        action: SnackBarAction(label: '去聊天', onPressed: () => _openChat(card)),
       ),
     );
   }
@@ -220,7 +222,10 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> _openGroupChat(String groupId) async {
     await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => ChatScreen.group(groupId: groupId)),
+      buildChatRoute<void>(
+        builder: (_) => ChatScreen.group(groupId: groupId),
+        convId: chatConvIdFor(groupId: groupId),
+      ),
     );
     // 从聊天返回后刷新（可能被删除或成员变动）
     _reload();
@@ -283,13 +288,11 @@ class _HomeScreenState extends State<HomeScreen> {
   final Map<String, String> _previewCache = {};
 
   String _preview(CharacterCard c) => _previewCache.putIfAbsent(c.id, () {
-        final firstLine = c.description.trim().isEmpty
-            ? (c.personality.trim().isEmpty
-                ? '（暂无简介）'
-                : c.personality.trim())
-            : c.description.trim();
-        return firstLine.split('\n').first;
-      });
+    final firstLine = c.description.trim().isEmpty
+        ? (c.personality.trim().isEmpty ? '（暂无简介）' : c.personality.trim())
+        : c.description.trim();
+    return firstLine.split('\n').first;
+  });
 
   /// FAB / 空态按钮：底部弹窗四选
   /// "AI 创建角色卡 / 角色卡市场 / 从文件导入 / 从链接下载"。
@@ -367,17 +370,15 @@ class _HomeScreenState extends State<HomeScreen> {
 
   /// 打开 AI 创建器；返回后刷新列表（可能已入库新角色）。
   Future<void> _openCardCreator() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const CardCreatorScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const CardCreatorScreen()));
     _reload();
   }
 
   /// 打开角色卡市场；返回后刷新列表（市场里可能已导入新角色）。
   Future<void> _openMarket() async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const CardMarketScreen()),
-    );
+    await Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => const CardMarketScreen()));
     _reload();
   }
 
@@ -399,9 +400,9 @@ class _HomeScreenState extends State<HomeScreen> {
             icon: const Icon(Icons.settings_outlined),
             tooltip: '设置',
             onPressed: () async {
-              await Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const SettingsScreen()),
-              );
+              await Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
               // 设置里可能重看了引导，回来刷新列表无副作用
               _reload();
             },
@@ -419,9 +420,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                   child: TextField(
                     decoration: InputDecoration(
-                      hintText: _tab == 0
-                          ? '搜索角色（名字 / 简介）'
-                          : '搜索群聊（名字 / 成员）',
+                      hintText: _tab == 0 ? '搜索角色（名字 / 简介）' : '搜索群聊（名字 / 成员）',
                       hintStyle: TextStyle(
                         fontSize: AppType.caption,
                         color: scheme.onSurfaceVariant,
@@ -437,8 +436,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                       isDense: true,
                       filled: false,
-                      contentPadding:
-                          const EdgeInsets.symmetric(vertical: 12),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
                       enabledBorder: UnderlineInputBorder(
                         borderSide: BorderSide(color: scheme.outline),
                       ),
@@ -617,10 +615,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(
               '还没有群聊，选两个以上角色开一桌',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -728,10 +723,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Text(
               '还没有角色。点右下角「导入角色卡」，挑一张就能开始。',
               textAlign: TextAlign.center,
-              style: TextStyle(
-                fontSize: 14,
-                color: scheme.onSurfaceVariant,
-              ),
+              style: TextStyle(fontSize: 14, color: scheme.onSurfaceVariant),
             ),
             const SizedBox(height: 24),
             FilledButton.icon(
@@ -760,7 +752,10 @@ class _HomeScreenState extends State<HomeScreen> {
 class _LinkDownloadDialog extends StatefulWidget {
   /// 执行下载+导入；成功返回 null，失败返回可展示的中文原因。
   /// [onProgress] 用于展示下载进度。
-  final Future<String?> Function(String url, DownloadProgressCallback? onProgress)
+  final Future<String?> Function(
+    String url,
+    DownloadProgressCallback? onProgress,
+  )
   onDownload;
 
   const _LinkDownloadDialog({required this.onDownload});
@@ -892,10 +887,7 @@ class _LinkDownloadDialogState extends State<_LinkDownloadDialog> {
                 onPressed: () => Navigator.of(context).pop(),
                 child: const Text('取消'),
               ),
-              FilledButton(
-                onPressed: _start,
-                child: const Text('下载'),
-              ),
+              FilledButton(onPressed: _start, child: const Text('下载')),
             ],
     );
   }
