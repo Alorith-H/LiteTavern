@@ -89,6 +89,65 @@ const double _kFollowThreshold = 120;
 /// 流式刷新最小间隔（ms）：一帧内多个 token 合并成一次 setState。
 const int _kStreamFlushMs = 33;
 
+/// 在布局阶段（早于绘制）把 pixels 钉到当前 maxScrollExtent。
+///
+/// 再次进入且目标是底部时，用它代替超大 initialScrollOffset：后者在
+/// 夹紧之前可能把内容画到视口之外，看起来像空的图书馆。
+class _VisitScrollController extends ScrollController {
+  _VisitScrollController({
+    super.initialScrollOffset,
+    this.pinToMax = false,
+  });
+
+  /// 为 true 时，[applyContentDimensions] 会把位置改到当前最大滚动范围。
+  /// 初始收敛结束后、或用户开始拖动时必须关掉，否则无法上滑。
+  bool pinToMax;
+
+  @override
+  ScrollPosition createScrollPosition(
+    ScrollPhysics physics,
+    ScrollContext context,
+    ScrollPosition? oldPosition,
+  ) {
+    return _VisitScrollPosition(
+      physics: physics,
+      context: context,
+      oldPosition: oldPosition,
+      initialPixels: initialScrollOffset,
+      owner: this,
+    );
+  }
+}
+
+class _VisitScrollPosition extends ScrollPositionWithSingleContext {
+  _VisitScrollPosition({
+    required super.physics,
+    required super.context,
+    super.oldPosition,
+    super.initialPixels,
+    required this.owner,
+  });
+
+  final _VisitScrollController owner;
+
+  @override
+  bool applyContentDimensions(double minScrollExtent, double maxScrollExtent) {
+    final changed =
+        super.applyContentDimensions(minScrollExtent, maxScrollExtent);
+    if (!hasPixels) return changed;
+    if (owner.pinToMax && pixels != this.maxScrollExtent) {
+      correctPixels(this.maxScrollExtent);
+      return true;
+    }
+    // 保存的 extent 比这次内容更长：夹到新的底部，绝不露出顶部再跳。
+    if (pixels > this.maxScrollExtent) {
+      correctPixels(this.maxScrollExtent);
+      return true;
+    }
+    return changed;
+  }
+}
+
 /// 聊天页（核心页面）。单聊与群聊共用一套气泡/流式/变体/菜单机器，
 /// 仅 prompt 组装、轮转与标题不同（v0.6.0 群聊）。
 class ChatScreen extends StatefulWidget {
@@ -235,7 +294,7 @@ class _ChatScreenState extends State<ChatScreen> {
   SpeechInput? _speech;
   StreamSubscription<SpeechEvent>? _speechSub;
   String? _searchNote;
-  final _scrollCtrl = ScrollController();
+  late final _VisitScrollController _scrollCtrl;
   final _api = ApiClient();
 
   /// 用户侧建议回复（v0.12.1）进行中的独立请求客户端：
@@ -371,16 +430,49 @@ class _ChatScreenState extends State<ChatScreen> {
     super.initState();
     _htmlRenderer = HtmlBubbleRenderer()..addListener(_onHtmlRendererChanged);
     _initialBackground = ChatBackgroundCache.instance.initialFor(_convId);
-    // 重进聊天：先把上次画过的消息铺上，文件读完再整体替换。
+    // 重进聊天：消息快照和上次布局一起读出，第一帧就落在上次的位置。
     final snapshot = ChatVisitCache.instance.read(_convId);
-    if (snapshot != null && snapshot.isNotEmpty) {
+    final layout = ChatVisitCache.instance.readLayout(_convId);
+    final hideListOnOpen = shouldHideListOnOpen(
+      hasNonemptySnapshot: snapshot != null && snapshot.isNotEmpty,
+    );
+    // 有快照必须第一帧可见；隐藏只留给没有快照的第一次进入。
+    _listRevealed = !hideListOnOpen;
+    if (snapshot != null && !hideListOnOpen) {
       _messages = snapshot;
-      // 快照不必等 _load：第一帧布局完成后就开始收敛，列表先隐藏，
-      // 跳到真实底部再显示，避免「先出现在顶部再跳下去」。
+      final intendedBottom =
+          layout == null ||
+          layout.pixels >= layout.maxScrollExtent - kVisitAtBottomSlack;
+      _followScroll = intendedBottom;
+      // 有保存的布局就用它做 initialScrollOffset；没有布局时从 0 起，
+      // 靠 pinToMax 在第一次布局（绘制之前）把位置改到当前 max。
+      final initialOffset = layout == null
+          ? 0.0
+          : visitInitialScrollOffset(
+              maxScrollExtent: layout.maxScrollExtent,
+              pixels: layout.pixels,
+            );
+      _scrollCtrl = _VisitScrollController(
+        initialScrollOffset: initialOffset,
+        pinToMax: intendedBottom,
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _locateInitial();
+        if (intendedBottom) {
+          // 可见状态下继续收敛：懒加载 / HTML 图片把真实底撑开后仍跟到底。
+          _locateInitial();
+          return;
+        }
+        // 用户上次停在中间：只把旧位置夹进新范围，绝不偷回底部。
+        _initialLocated = true;
+        if (!_scrollCtrl.hasClients) return;
+        final pos = _scrollCtrl.position;
+        final clamped = clampScrollOffset(pos.pixels, pos.maxScrollExtent);
+        if (pos.pixels != clamped) _scrollCtrl.jumpTo(clamped);
       });
+    } else {
+      // 无快照：从顶部开始；等 _load 的消息到达后再跑第一次可见跳转。
+      _scrollCtrl = _VisitScrollController();
     }
     _warmChatBackground();
     _scrollCtrl.addListener(_onScroll);
@@ -473,8 +565,21 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
-    // 离开页面时留一份消息快照：下次进来第一帧先画出来，不用等文件。
-    ChatVisitCache.instance.remember(_convId, _messages);
+    // 离开页面时留一份消息快照和滚动布局：下次进来第一帧先画出来并落回
+    // 上次的位置，不用等文件。必须在 dispose 控制器之前读 position。
+    if (_scrollCtrl.hasClients) {
+      final pos = _scrollCtrl.position;
+      ChatVisitCache.instance.remember(_convId, _messages);
+      ChatVisitCache.instance.rememberLayout(
+        _convId,
+        ChatVisitLayout(
+          maxScrollExtent: pos.maxScrollExtent,
+          pixels: pos.pixels,
+        ),
+      );
+    } else {
+      ChatVisitCache.instance.remember(_convId, _messages);
+    }
     // v0.10.0：只解绑后台生成的 UI 监听，不取消请求 —— 生成在后台跑完，
     // 完成由管理器落库；重进本页时 _load 里的接管逻辑恢复显示。
     ActiveGenerations.instance.of(_convId)?.detach();
@@ -507,10 +612,11 @@ class _ChatScreenState extends State<ChatScreen> {
 
   // ------------------------------------------------------------- 加载 --
 
-  /// 文件消息即将替换首帧快照：判断是否需要重新隐藏列表并收敛。
+  /// 文件消息即将替换首帧快照：判断是否需要再跑一轮 locate / settle。
   ///
-  /// 快照已经收敛并显示在底部、且文件内容没变时保持可见；否则先隐藏，
-  /// 让新内容在不可见状态下完成布局与定位，再显示。
+  /// 列表已经显示在底部、且文件内容没变时保持原状；内容变了则中止当前
+  /// 收敛，由调用方重新定位（已显示的列表继续可见，绝不藏回去）。真正
+  /// 的隐藏只由 [_listRevealed] 在首次打开时决定。
   bool _prepareLoadedMessages(List<ChatMessage> loaded) {
     final restart = shouldRestartInitialReveal(
       revealed: _listRevealed,
@@ -520,7 +626,8 @@ class _ChatScreenState extends State<ChatScreen> {
     return restart;
   }
 
-  /// 读盘结果 setState 之后：隐藏着重启收敛，或保持可见并安排兜底轮。
+  /// 读盘结果 setState 之后：需要时重启收敛，或保持可见并安排兜底轮。
+  /// 已经显示的列表不会被这里藏回去。
   void _afterLoadedMessages(bool restartReveal) {
     if (restartReveal) {
       _locateInitial();
@@ -717,7 +824,9 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
-      if (restartReveal) _listRevealed = false;
+      if (shouldHideListForReload(revealed: _listRevealed)) {
+        _listRevealed = false;
+      }
       _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     });
@@ -794,7 +903,9 @@ class _ChatScreenState extends State<ChatScreen> {
       _authorNote = AuthorNoteStore.load(_convId);
       _memories = memories;
       _loading = false;
-      if (restartReveal) _listRevealed = false;
+      if (shouldHideListForReload(revealed: _listRevealed)) {
+        _listRevealed = false;
+      }
       _clearMessageCache();
       ChatIndexCache.instance.invalidate();
     });
@@ -997,11 +1108,27 @@ class _ChatScreenState extends State<ChatScreen> {
         _scrollCtrl.position.pixels <= 80) {
       setState(() => _visibleCount += _pageSize);
     }
+    // 列表还挂在树上时就记下布局。pop 时 dispose 里 hasClients 往往
+    // 已经是 false（RenderObject 先被卸掉），不能只在 dispose 里保存。
+    _rememberVisitLayout();
     if (_userDragging) return; // 拖动中不改变跟随状态
     if (_locating) return; // 初始收敛期间跟随判定冻结（完成后再放开）
     if (!_scrollCtrl.hasClients) return;
     final pos = _scrollCtrl.position;
     _followScroll = pos.pixels >= pos.maxScrollExtent - _kFollowThreshold;
+  }
+
+  /// 在滚动位置仍然有效时记住 max / pixels，供下次进入做 initialScrollOffset。
+  void _rememberVisitLayout() {
+    if (_messages.isEmpty || !_scrollCtrl.hasClients) return;
+    final pos = _scrollCtrl.position;
+    ChatVisitCache.instance.rememberLayout(
+      _convId,
+      ChatVisitLayout(
+        maxScrollExtent: pos.maxScrollExtent,
+        pixels: pos.pixels,
+      ),
+    );
   }
 
   /// 滚动通知：用户手指一拖动就停止跟随（绝不与手势抢位置）；
@@ -1018,6 +1145,7 @@ class _ChatScreenState extends State<ChatScreen> {
       if (n.dragDetails != null) {
         _userDragging = true;
         _followScroll = false;
+        _scrollCtrl.pinToMax = false;
       }
     } else if (n is ScrollEndNotification) {
       _bubblesScrolling = false;
@@ -1085,6 +1213,9 @@ class _ChatScreenState extends State<ChatScreen> {
     _locateFrame = 0;
     _followScroll = false;
     _locating = true;
+    // 初次定位期间钉在底部，让有消息的第一帧布局就已经在 max。
+    // 兜底轮保持可见跟随，不再强制 pin，以免挡住用户上滑。
+    if (!reSettle) _scrollCtrl.pinToMax = true;
     final seq = ++_locateSeq;
     _scheduleLocateFrame(seq);
   }
@@ -1105,6 +1236,7 @@ class _ChatScreenState extends State<ChatScreen> {
         // 用户已开始拖动：立即让位停止（本轮与兜底轮都作废）
         _locating = false;
         _initialLocated = true;
+        _scrollCtrl.pinToMax = false;
         _reSettleTimer?.cancel();
         _onScroll();
         return;
@@ -1112,6 +1244,17 @@ class _ChatScreenState extends State<ChatScreen> {
       final pos = _scrollCtrl.position;
       final max = pos.maxScrollExtent;
       if (pos.pixels != max) _scrollCtrl.jumpTo(max);
+      // 第一次打开：列表在不可见状态下完成第一次「跳到底」后立刻显示，
+      // 不再等 10 帧稳定或 300ms 兜底；后续 settle 继续在可见状态下跑。
+      // 有快照的再次进入在 initState 就已经是可见的，这里自然跳过。
+      if (!_isReSettle &&
+          !_listRevealed &&
+          canLockInitialLocate(
+            hasMessages: _messages.isNotEmpty,
+            loading: _loading,
+          )) {
+        setState(() => _listRevealed = true);
+      }
       _locateFrame++;
       final settled =
           _prevMaxExtent != null && (max - _prevMaxExtent!).abs() <= 1;
@@ -1138,6 +1281,8 @@ class _ChatScreenState extends State<ChatScreen> {
     }
     _initialLocated = true;
     _followScroll = true;
+    _scrollCtrl.pinToMax = false;
+    _rememberVisitLayout();
     if (!_listRevealed) {
       setState(() => _listRevealed = true);
     }

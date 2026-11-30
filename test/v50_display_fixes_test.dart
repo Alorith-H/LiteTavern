@@ -734,6 +734,78 @@ void main() {
       expect(cache.read('chat-c'), isNull);
       expect(cache.read('chat-d'), isNull);
     });
+
+    test('remember 同时保存消息与布局，readLayout 可读回', () {
+      final cache = ChatVisitCache.instance;
+      const layout = ChatVisitLayout(maxScrollExtent: 1200, pixels: 1180);
+      cache.remember('chat-layout', [message('带布局')], layout: layout);
+
+      expect(cache.read('chat-layout')!.single.content, '带布局');
+      expect(cache.readLayout('chat-layout'), layout);
+    });
+
+    test('空列表 remember 把消息和布局一起清掉', () {
+      final cache = ChatVisitCache.instance;
+      cache.remember(
+        'chat-empty-layout',
+        [message('旧消息')],
+        layout: const ChatVisitLayout(maxScrollExtent: 900, pixels: 880),
+      );
+      expect(cache.readLayout('chat-empty-layout'), isNotNull);
+
+      cache.remember('chat-empty-layout', const <ChatMessage>[]);
+      expect(cache.read('chat-empty-layout'), isNull);
+      expect(cache.readLayout('chat-empty-layout'), isNull);
+      expect(cache.length, 0);
+    });
+
+    test('LRU 淘汰整条聊天时布局一起丢掉', () {
+      final cache = ChatVisitCache.instance;
+      for (var i = 0; i <= ChatVisitCache.maxChats; i++) {
+        cache.remember(
+          'chat-layout-$i',
+          [message('消息 $i')],
+          layout: ChatVisitLayout(
+            maxScrollExtent: 100 + i.toDouble(),
+            pixels: 50,
+          ),
+        );
+      }
+      expect(cache.length, ChatVisitCache.maxChats);
+      expect(cache.readLayout('chat-layout-0'), isNull);
+      expect(cache.read('chat-layout-0'), isNull);
+      expect(cache.readLayout('chat-layout-1'), isNotNull);
+      expect(
+        cache.readLayout('chat-layout-${ChatVisitCache.maxChats}'),
+        isNotNull,
+      );
+    });
+
+    test('remember 不带布局时保留上一次的布局', () {
+      final cache = ChatVisitCache.instance;
+      const layout = ChatVisitLayout(maxScrollExtent: 1000, pixels: 400);
+      cache.remember('chat-keep-layout', [message('一')], layout: layout);
+
+      cache.remember('chat-keep-layout', [message('二')]);
+      expect(cache.read('chat-keep-layout')!.single.content, '二');
+      expect(cache.readLayout('chat-keep-layout'), layout);
+    });
+
+    test('rememberLayout 只更新已有消息条目，孤立布局被忽略', () {
+      final cache = ChatVisitCache.instance;
+      const orphan = ChatVisitLayout(maxScrollExtent: 500, pixels: 20);
+      cache.rememberLayout('chat-orphan', orphan);
+      expect(cache.readLayout('chat-orphan'), isNull);
+
+      cache.remember(
+        'chat-existing',
+        [message('有快照')],
+        layout: const ChatVisitLayout(maxScrollExtent: 100, pixels: 20),
+      );
+      const updated = ChatVisitLayout(maxScrollExtent: 300, pixels: 250);
+      cache.rememberLayout('chat-existing', updated);
+      expect(cache.readLayout('chat-existing'), updated);
+    });
   });
 
   group('场景图提前解码', () {
@@ -793,6 +865,45 @@ void main() {
         shouldRestartInitialReveal(revealed: true, contentChanged: true),
         isTrue,
       );
+    });
+
+    test('上次在底部钉到 max，离开底部恢复 pixels，负数归零', () {
+      expect(
+        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 900),
+        1000,
+      );
+      // 边界：正好在 slack 上算「在底部」。
+      expect(
+        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 880),
+        1000,
+      );
+      expect(
+        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: 879),
+        879,
+      );
+      expect(
+        visitInitialScrollOffset(maxScrollExtent: 1000, pixels: -20),
+        0,
+      );
+      expect(
+        visitInitialScrollOffset(maxScrollExtent: 0, pixels: 0),
+        0,
+      );
+    });
+
+    test('clampScrollOffset：超大夹到 max，max<=0 或负数位置归零', () {
+      expect(clampScrollOffset(500, 300), 300);
+      expect(clampScrollOffset(120, 300), 120);
+      expect(clampScrollOffset(-10, 300), 0);
+      expect(clampScrollOffset(50, 0), 0);
+      expect(clampScrollOffset(50, -1), 0);
+    });
+
+    test('非空快照第一帧可见；已显示的列表不再因文件消息隐藏', () {
+      expect(shouldHideListOnOpen(hasNonemptySnapshot: true), isFalse);
+      expect(shouldHideListOnOpen(hasNonemptySnapshot: false), isTrue);
+      expect(shouldHideListForReload(revealed: true), isFalse);
+      expect(shouldHideListForReload(revealed: false), isTrue);
     });
 
     test('消息列表比较：条数 / 时间戳 / 角色 / 正文 / 发言者', () {

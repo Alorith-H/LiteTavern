@@ -4,16 +4,56 @@ import '../models/chat_message.dart';
 ///
 /// 这些函数只做纯判断，方便单测；真正的跳转 / 定时器仍在 ChatScreen 里。
 
+/// 判定「用户本来就停在底部」时允许的跟随余量（dp）。
+const double kVisitAtBottomSlack = 120;
+
+/// 用上次保存的布局计算 `ScrollController.initialScrollOffset`。
+///
+/// 上次在底部 [kVisitAtBottomSlack] 以内就钉到 `maxScrollExtent`，让再次
+/// 进入时第一帧就在底部；否则恢复用户上次停下的位置。结果不会为负。
+double visitInitialScrollOffset({
+  required double maxScrollExtent,
+  required double pixels,
+  double slack = kVisitAtBottomSlack,
+}) {
+  final max = maxScrollExtent > 0 ? maxScrollExtent : 0.0;
+  final savedPixels = pixels > 0 ? pixels : 0.0;
+  if (savedPixels >= max - slack) return max;
+  return savedPixels;
+}
+
+/// 把想要的滚动位置夹进 `[0, maxScrollExtent]`。
+///
+/// max 为 0（或还没有真实布局时的负数）一律回到 0。
+double clampScrollOffset(double desired, double maxScrollExtent) {
+  if (maxScrollExtent <= 0 || desired <= 0) return 0;
+  if (desired >= maxScrollExtent) return maxScrollExtent;
+  return desired;
+}
+
 /// 本轮收敛完成后，是否可以把列表标记为「已定位」并显示。
 ///
 /// 空列表 + 仍在读盘时不能锁定：文件消息稍后到达还要再跑一轮收敛。
 bool canLockInitialLocate({required bool hasMessages, required bool loading}) =>
     hasMessages || !loading;
 
-/// 读盘结果 setState 后，是否需要重新隐藏列表并重启初始收敛。
+/// 首次打开（没有非空快照）时是否要先藏起列表，等第一次跳到底再显示。
 ///
-/// 列表已经显示在底部且文件内容与快照一致时保持原状，避免可见列表被
-/// 藏起来再出现；内容变了则必须以新内容重新收敛后再显示。
+/// 有上回快照时列表必须第一帧就可见，不能因为收敛还没跑完而藏起来。
+bool shouldHideListOnOpen({required bool hasNonemptySnapshot}) =>
+    !hasNonemptySnapshot;
+
+/// 读盘 / 文件消息到达时是否还要把列表藏回去。
+///
+/// 已经显示过的列表永远不再隐藏，只允许可见状态下继续收敛。
+bool shouldHideListForReload({required bool revealed}) => !revealed;
+
+/// 读盘结果 setState 后，是否需要重新跑一轮 locate / settle。
+///
+/// 注意：这里只表示「要再定位」，不表示「要隐藏列表」；隐藏由
+/// [shouldHideListOnOpen] / [shouldHideListForReload] 单独决定。列表已经
+/// 显示在底部且文件内容与快照一致时保持原状，不再重启收敛；未显示或
+/// 内容变了则必须以新内容重新收敛。
 bool shouldRestartInitialReveal({
   required bool revealed,
   required bool contentChanged,

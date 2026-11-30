@@ -12,6 +12,8 @@ import 'package:litetavern/widgets/common.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 进入聊天第一帧的闪烁回归：标题、头像、消息快照 / 背景都不该等 _load。
+// 第二次进入现在用 ChatVisitCache 的布局 + ScrollController.initialScrollOffset
+// 让非空快照第一帧就可见地落在底部，不再先藏起来等收敛。
 // ChatScreen 在 flutter_tester 里 pump 会卡住 isolate（与 JPEG 解码无关），
 // 下列用例先 skip，首帧改由模拟器录屏验证。
 
