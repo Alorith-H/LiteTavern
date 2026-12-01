@@ -388,6 +388,33 @@ void main() {
       expect(renderer.isSettled('pending'), isTrue);
       renderer.dispose();
     });
+
+    test('listenKey：同一个 key 复用同一个 Listenable', () {
+      final renderer = HtmlBubbleRenderer(
+        cache: HtmlBubbleImageCache(maxEntries: 4),
+      );
+      expect(renderer.listenKey('a'), same(renderer.listenKey('a')));
+      expect(renderer.listenKey('a'), isNot(same(renderer.listenKey('b'))));
+      renderer.dispose();
+    });
+
+    test('per-key：A 落定时只通知 A，B 的 listenable 不重建', () async {
+      final renderer = HtmlBubbleRenderer(
+        cache: HtmlBubbleImageCache(maxEntries: 4),
+      );
+      var a = 0;
+      var b = 0;
+      renderer.listenKey('a').addListener(() => a++);
+      renderer.listenKey('b').addListener(() => b++);
+
+      renderer.settleCaptureForTest('a', await _makeImage(), height: 30);
+
+      expect(a, 1);
+      expect(b, 0);
+      expect(renderer.isSettled('a'), isTrue);
+      expect(renderer.isSettled('b'), isFalse);
+      renderer.dispose();
+    });
   });
 
   group('聊天背景首帧', () {
@@ -691,6 +718,45 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    testWidgets('有预模糊壁纸时磨砂带直接裁窗口，不再建 BackdropFilter', (tester) async {
+      final scene = await _makeImage();
+      addTearDown(scene.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: [
+              FrostedChromeBand(
+                top: 0,
+                height: 120,
+                frostedScene: scene,
+                screenSize: const Size(400, 800),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.2),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byType(FrostedChromeBand), findsOneWidget);
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(ShaderMask), findsOneWidget);
+      final mask = tester.widget<ShaderMask>(find.byType(ShaderMask));
+      expect(mask.blendMode, BlendMode.dstIn);
+      expect(find.byType(RawImage), findsOneWidget);
+      final raw = tester.widget<RawImage>(find.byType(RawImage));
+      expect(raw.image, same(scene));
+      expect(raw.fit, BoxFit.cover);
+      expect(raw.alignment, Alignment.center);
+      expect(FrostedChromeBand.fadeLength, 96);
     });
 
     test('霜面带 fadeLength 拉到 96dp，顶 / 底方向 alpha 正确', () {
@@ -1060,10 +1126,39 @@ void main() {
         cache.decodedImageForBackground(cache.defaultBackground),
         same(image),
       );
+      // 默认不跑光栅化 blur：flutter_tester 不阻塞在图片滤镜上。
+      expect(cache.blurredImageFor(asset), isNull);
 
       cache.clear();
       expect(cache.decodedImageFor(asset), isNull);
       expect(cache.decodedImageForBackground(cache.defaultBackground), isNull);
+    });
+
+    test('预模糊副本按 asset 读出，clear 一并释放', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      const asset = ChatBackgroundCache.defaultBundledAsset;
+      final sharp = await _makeImage();
+      final blurred = await _makeImage();
+      cache.pinDecodedForTest(asset, sharp);
+      cache.pinBlurredForTest(asset, blurred);
+
+      expect(cache.blurredImageFor(asset), same(blurred));
+      expect(
+        cache.blurredImageForBackground(cache.defaultBackground),
+        same(blurred),
+      );
+      expect(cache.blurredImageFor('assets/other.jpg'), isNull);
+
+      cache.clear();
+      expect(cache.blurredImageFor(asset), isNull);
+      expect(cache.blurredImageForBackground(cache.defaultBackground), isNull);
+    });
+
+    test('预模糊 σ 与磨砂带一致，半分辨率不改变视觉半径', () {
+      expect(ChatBackgroundCache.blurredSigma, 32);
+      expect(ChatBackgroundCache.blurredSigma, FrostedChromeMaterial.blurSigma);
+      expect(ChatBackgroundCache.blurredDownsample, 0.5);
     });
   });
 
@@ -1206,11 +1301,13 @@ void main() {
         contains('composerReserve: composerReserve + keyboardInset'),
       );
       expect(source, contains('bottom: keyboardInset,'));
+      // 底部 scrim 仍接收 keyboardInset（现在参数已换行，不能按整行匹配）。
+      expect(source, contains('_buildBottomScrim('));
       expect(
-        source,
-        contains(
-          '_buildBottomScrim(scrimColor, composerReserve, keyboardInset)',
-        ),
+        RegExp(
+          r'_buildBottomScrim\([\s\S]*?keyboardInset,[\s\S]*?frostedScene:',
+        ).hasMatch(source),
+        isTrue,
       );
       // 背景仍是整窗 Positioned.fill + cover，没有被包进键盘 padding。
       expect(source, contains('fit: BoxFit.cover'));

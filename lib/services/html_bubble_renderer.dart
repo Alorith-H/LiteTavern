@@ -153,8 +153,28 @@ class HtmlBubbleRenderer extends ChangeNotifier {
   bool _disposed = false;
   bool _captureUnsupported = false;
 
+  /// 每个气泡 key 一个变更通知：某个 key 出图 / 失败只重建它自己的
+  /// [HtmlBubbleImage]，不再让所有可见气泡跟着整页 renderer 通知重建。
+  final Map<String, ValueNotifier<int>> _keySettled =
+      <String, ValueNotifier<int>>{};
+
   /// 当前设备无法把 WebView 纹理截进 RepaintBoundary 时为 true。
   bool get captureUnsupported => _captureUnsupported;
+
+  /// 只监听某个 key 的落定（出图 / 失败 / 截屏不可用）。
+  ///
+  /// 同一个 key 永远返回同一个 [Listenable]；调用方（气泡 widget）在
+  /// `didUpdateWidget` 换 key 后自然挂到新的 notifier 上，不需要手动解绑。
+  Listenable listenKey(String key) {
+    return _keySettled.putIfAbsent(key, () => ValueNotifier<int>(0));
+  }
+
+  void _notifyKeySettled(String key) {
+    if (_disposed) return;
+    final notifier = _keySettled[key];
+    if (notifier == null) return;
+    notifier.value++;
+  }
 
   /// 某个气泡 key 是否已经有最终结果：出图 / 失败 / 截屏不可用。
   ///
@@ -252,7 +272,7 @@ class HtmlBubbleRenderer extends ChangeNotifier {
           await _renderNative(request);
           _failedKeys.remove(request.key);
         } catch (error, stack) {
-          _failedKeys.add(request.key);
+          _markFailed(request.key);
           if (_captureUnsupported) break;
           AppLog.record('HTML 气泡原生渲染失败：$error', stackTrace: stack);
         }
@@ -268,7 +288,7 @@ class HtmlBubbleRenderer extends ChangeNotifier {
         await _render(request, host);
         _failedKeys.remove(request.key);
       } catch (error, stack) {
-        _failedKeys.add(request.key);
+        _markFailed(request.key);
         if (_captureUnsupported) break;
         AppLog.record('HTML 气泡渲染失败：$error', stackTrace: stack);
       }
@@ -332,9 +352,7 @@ class HtmlBubbleRenderer extends ChangeNotifier {
         (rawHeight is num ? rawHeight.toDouble() : image.height / dpr)
             .clamp(24.0, _maxHeight)
             .toDouble();
-    cache.put(request.key, image, height: height);
-    _rememberHeight(request.key, height);
-    if (!_disposed) notifyListeners();
+    _settleCapture(request.key, image, height);
   }
 
   static double get _devicePixelRatio {
@@ -383,9 +401,35 @@ class HtmlBubbleRenderer extends ChangeNotifier {
       _markCaptureUnsupported('截屏完全透明或只有一种颜色');
       return;
     }
-    cache.put(request.key, image, height: target);
-    _rememberHeight(request.key, target);
-    if (!_disposed) notifyListeners();
+    _settleCapture(request.key, image, target);
+  }
+
+  /// 一个 key 有了最终结果：写缓存 / 实测高度，然后只通知这个 key，
+  /// 同时保留整页 [notifyListeners] 给聊天页的揭示检查。
+  void _settleCapture(String key, ui.Image image, double height) {
+    cache.put(key, image, height: height);
+    _rememberHeight(key, height);
+    if (_disposed) return;
+    _notifyKeySettled(key);
+    notifyListeners();
+  }
+
+  /// 失败也算落定：对应气泡不必永远挂在透明占位里等超时。
+  void _markFailed(String key) {
+    final added = _failedKeys.add(key);
+    if (!added || _disposed) return;
+    _notifyKeySettled(key);
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  void settleCaptureForTest(
+    String key,
+    ui.Image image, {
+    required double height,
+  }) {
+    if (_disposed) return;
+    _settleCapture(key, image, height);
   }
 
   void _markCaptureUnsupported(Object reason) {
@@ -394,6 +438,10 @@ class HtmlBubbleRenderer extends ChangeNotifier {
     _queue.clear();
     _queuedKeys.clear();
     AppLog.record('HTML 气泡截屏不可用，回退为列表中最多一个可见 WebView：$reason');
+    // isSettled 对所有 key 都变为 true：所有已挂载的气泡都要换成最终外观。
+    for (final notifier in _keySettled.values) {
+      notifier.value++;
+    }
     notifyListeners();
   }
 
@@ -439,6 +487,10 @@ class HtmlBubbleRenderer extends ChangeNotifier {
     _queue.clear();
     _queuedKeys.clear();
     _host = null;
+    for (final notifier in _keySettled.values) {
+      notifier.dispose();
+    }
+    _keySettled.clear();
     super.dispose();
   }
 }

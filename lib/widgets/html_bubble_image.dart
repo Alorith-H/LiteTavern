@@ -39,19 +39,31 @@ class HtmlBubbleImage extends StatefulWidget {
 }
 
 class _HtmlBubbleImageState extends State<HtmlBubbleImage> {
+  /// 只订阅自己 key 的落定通知；别的气泡出图不会重建这一行。
+  late Listenable _keyListenable;
+
   @override
   void initState() {
     super.initState();
+    _bindKeyListenable();
     _enqueueIfNeeded();
   }
 
   @override
   void didUpdateWidget(covariant HtmlBubbleImage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.renderer != widget.renderer ||
+        oldWidget.request.key != widget.request.key) {
+      _bindKeyListenable();
+    }
     if (oldWidget.request.key != widget.request.key ||
         oldWidget.enabled != widget.enabled) {
       _enqueueIfNeeded();
     }
+  }
+
+  void _bindKeyListenable() {
+    _keyListenable = widget.renderer.listenKey(widget.request.key);
   }
 
   void _enqueueIfNeeded() {
@@ -62,7 +74,7 @@ class _HtmlBubbleImageState extends State<HtmlBubbleImage> {
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
-      animation: widget.renderer,
+      animation: _keyListenable,
       builder: (context, _) {
         final entry = widget.useCachedImage
             ? widget.renderer.cache.get(widget.request.key)

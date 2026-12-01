@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
+import '../widgets/frosted_chrome.dart';
 import 'advanced_rendering.dart';
 import 'custom_themes.dart';
 
@@ -74,6 +76,20 @@ class ChatBackgroundCache {
   /// 监听器移除都不会把它丢掉。聊天页背景层优先用这里的 [ui.Image] 画
   /// 第一帧像素。
   final Map<String, ui.Image> _decodedImages = <String, ui.Image>{};
+
+  /// 解码图的预模糊副本：磨砂带直接把它当「整窗壁纸窗口」裁着画，
+  /// 不再每帧对整条带跑 sigma 32 的 BackdropFilter。
+  ///
+  /// 按 asset 缓存，[clear] 时和原图一起 dispose。
+  final Map<String, ui.Image> _blurredImages = <String, ui.Image>{};
+
+  /// 预模糊 σ 与 [FrostedChromeMaterial.blurSigma] 保持一致（32dp）。
+  static const double blurredSigma = FrostedChromeMaterial.blurSigma;
+
+  /// 预模糊在 1/2 分辨率上做：霜面本来就是糊的，省一半以上显存。
+  /// 模糊 σ 仍用 [blurredSigma]（与磨砂带一致）；放大回全屏后宁可略重，
+  /// 也不要让壁纸细节比原来的实时磨砂更锐。
+  static const double blurredDownsample = 0.5;
 
   /// 同一资源只解一次；解码失败返回 null，不影响其它资源。
   final Map<String, Future<ui.Image?>> _decoding =
@@ -179,6 +195,24 @@ class ChatBackgroundCache {
     return null;
   }
 
+  /// 已预模糊的场景图（asset name）。模糊还没做完时返回 null，调用方继续
+  /// 走实时 BackdropFilter 兜底。
+  ui.Image? blurredImageFor(String? asset) {
+    final key = (asset ?? '').trim();
+    if (key.isEmpty) return null;
+    return _blurredImages[key];
+  }
+
+  /// 当前背景若绑定的是打包资源，返回预模糊副本；用户图 / 纯 CSS 返回 null。
+  ui.Image? blurredImageForBackground(ChatBackground? background) {
+    if (background == null || !background.active) return null;
+    final bundled = (background.bundledAsset ?? '').trim();
+    if (bundled.isNotEmpty) return blurredImageFor(bundled);
+    final provider = background.provider;
+    if (provider is AssetImage) return blurredImageFor(provider.assetName);
+    return null;
+  }
+
   /// 解码五个场景 JPEG：[defaultBundledAsset]（图书馆）优先，其它四张随后。
   ///
   /// 不依赖 BuildContext，也不经过 ImageCache，因此可以在 `main()` 里
@@ -239,6 +273,15 @@ class ChatBackgroundCache {
         previous.dispose();
       }
       _decodedImages[asset] = image;
+      final previousBlurred = _blurredImages.remove(asset);
+      if (previousBlurred != null) previousBlurred.dispose();
+      // 在解码 future 里顺手把预模糊副本做掉，不占滚动 / 键盘帧。
+      // 失败只影响兜底路径，不能让已经解出的原图一起作废。
+      try {
+        await _buildBlurred(asset, image, generation);
+      } catch (_) {
+        // 忽略：没有模糊副本时磨砂带仍走 BackdropFilter。
+      }
       return image;
     } catch (_) {
       // 裁剪包 / 测试环境可能没有某张图：跳过这一张，不影响其它背景。
@@ -246,6 +289,77 @@ class ChatBackgroundCache {
       return null;
     } finally {
       codec?.dispose();
+    }
+  }
+
+  /// 生成并 pin 一张预模糊副本；失败 / clear 代次变化时丢弃。
+  Future<void> _buildBlurred(
+    String asset,
+    ui.Image source,
+    int generation,
+  ) async {
+    ui.Image? blurred;
+    try {
+      blurred = await _blurImage(source);
+    } catch (_) {
+      // 某些引擎 / 测试环境不支持光栅化 imageFilter：继续用 BackdropFilter。
+      return;
+    }
+    if (blurred == null) return;
+    if (generation != _decodeGeneration) {
+      blurred.dispose();
+      return;
+    }
+    final old = _blurredImages.remove(asset);
+    if (old != null && !identical(old, blurred)) old.dispose();
+    _blurredImages[asset] = blurred;
+  }
+
+  /// 先缩到 1/2 分辨率，再在缩略图上做 sigma 32 的模糊。分两步是为了
+  /// 不让 σ 跟着 draw 的缩放变；放大回全屏后霜面只会更糊，不会更锐。
+  Future<ui.Image?> _blurImage(ui.Image source) async {
+    if (source.width <= 0 || source.height <= 0) return null;
+    final width = math.max(1, (source.width * blurredDownsample).round());
+    final height = math.max(1, (source.height * blurredDownsample).round());
+    ui.Image? scaled;
+    ui.Picture? picture;
+    try {
+      scaled = await _drawScaled(source, width, height);
+      final recorder = ui.PictureRecorder();
+      final canvas = ui.Canvas(recorder);
+      canvas.drawImage(
+        scaled,
+        ui.Offset.zero,
+        ui.Paint()
+          ..filterQuality = ui.FilterQuality.medium
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: blurredSigma,
+            sigmaY: blurredSigma,
+            tileMode: ui.TileMode.clamp,
+          ),
+      );
+      picture = recorder.endRecording();
+      return await picture.toImage(width, height);
+    } finally {
+      picture?.dispose();
+      scaled?.dispose();
+    }
+  }
+
+  Future<ui.Image> _drawScaled(ui.Image source, int width, int height) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = ui.Canvas(recorder);
+    canvas.drawImageRect(
+      source,
+      ui.Rect.fromLTWH(0, 0, source.width.toDouble(), source.height.toDouble()),
+      ui.Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
+      ui.Paint()..filterQuality = ui.FilterQuality.medium,
+    );
+    final picture = recorder.endRecording();
+    try {
+      return await picture.toImage(width, height);
+    } finally {
+      picture.dispose();
     }
   }
 
@@ -274,8 +388,11 @@ class ChatBackgroundCache {
   }
 
   /// 测试用：直接 pin 一张已解码图，不走 rootBundle。
+  ///
+  /// [blur] 默认 false：flutter_tester 上不必为了测图片缓存去跑光栅化
+  /// imageFilter；需要模糊副本时用 [pinBlurredForTest] 直接 pin。
   @visibleForTesting
-  void pinDecodedForTest(String asset, ui.Image image) {
+  void pinDecodedForTest(String asset, ui.Image image, {bool blur = false}) {
     final key = asset.trim();
     if (key.isEmpty) return;
     final previous = _decodedImages[key];
@@ -283,6 +400,23 @@ class ChatBackgroundCache {
       previous.dispose();
     }
     _decodedImages[key] = image;
+    final previousBlurred = _blurredImages.remove(key);
+    if (previousBlurred != null) previousBlurred.dispose();
+    if (blur) {
+      unawaited(_buildBlurred(key, image, _decodeGeneration));
+    }
+  }
+
+  /// 测试用：直接 pin 一张预模糊副本，跳过真实 blur。
+  @visibleForTesting
+  void pinBlurredForTest(String asset, ui.Image image) {
+    final key = asset.trim();
+    if (key.isEmpty) return;
+    final previous = _blurredImages[key];
+    if (previous != null && !identical(previous, image)) {
+      previous.dispose();
+    }
+    _blurredImages[key] = image;
   }
 
   @visibleForTesting
@@ -293,6 +427,10 @@ class ChatBackgroundCache {
       image.dispose();
     }
     _decodedImages.clear();
+    for (final image in _blurredImages.values) {
+      image.dispose();
+    }
+    _blurredImages.clear();
     _decoding.clear();
     _decodingAll = null;
   }

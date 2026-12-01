@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -4135,6 +4136,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final decodedScene = ChatBackgroundCache.instance.decodedImageForBackground(
       chatBackground,
     );
+    // 同一张壁纸的预模糊副本：磨砂带裁窗口用，避免每帧 BackdropFilter。
+    final blurredScene = ChatBackgroundCache.instance.blurredImageForBackground(
+      chatBackground,
+    );
     // 总开关打开：浮动磨砂顶栏 + 半透明输入栏。关掉则仍是 v0.47 不透明顶栏和胶囊。
     final frostedChrome = advanced;
     final backgroundAsset = _theme?.background;
@@ -4500,8 +4505,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
             // 才入 Stack）。只压住状态栏 + 顶栏盒子 + 短尾巴，以及输入栏
             // 保留区 + 短尾巴，绝不铺满整屏。IgnorePointer 保证滚动 / 点击。
             if (frostedChrome) ...[
-              _buildTopScrim(scrimColor, media.padding.top),
-              _buildBottomScrim(scrimColor, composerReserve, keyboardInset),
+              _buildTopScrim(
+                scrimColor,
+                media.padding.top,
+                frostedScene: blurredScene,
+                screenSize: media.size,
+              ),
+              _buildBottomScrim(
+                scrimColor,
+                composerReserve,
+                keyboardInset,
+                frostedScene: blurredScene,
+                screenSize: media.size,
+              ),
             ],
             // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
             Positioned(
@@ -4526,10 +4542,15 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// 顶部 scrim 带：状态栏 + 顶栏盒子保持实心霜面，再往下用 96dp 把
   /// 模糊和极浅 tint 一起渐隐到照片里。不能铺实色长条，否则图书馆照片
   /// 会被切成一块深色矩形。
-  /// 整条带只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
-  /// 顶栏胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
-  /// 位于列表之上、浮动顶栏之下。
-  Widget _buildTopScrim(Color color, double statusBarInset) {
+  /// 有预模糊壁纸时这条带只是整窗壁纸上的一个裁剪窗口；没有时回落到
+  /// [FrostedChromeBand] 里的实时 BackdropFilter。顶栏胶囊自身不叠模糊。
+  /// 只在 AR 开时入 Stack；位于列表之上、浮动顶栏之下。
+  Widget _buildTopScrim(
+    Color color,
+    double statusBarInset, {
+    ui.Image? frostedScene,
+    Size? screenSize,
+  }) {
     final solidHeight =
         statusBarInset +
         _floatingHeaderTopGap +
@@ -4540,6 +4561,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       top: 0,
       height: height,
       solidAtTop: true,
+      frostedScene: frostedScene,
+      screenSize: screenSize,
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -4556,19 +4579,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   /// 底部 scrim 带：输入栏保留区是实心霜面，再往上用 96dp 让模糊与
   /// 浅 tint 一起渐隐。不能铺实色长条，否则照片底部会变成一块深色矩形。
-  /// 整条带同样只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
-  /// 输入胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
-  /// 位于列表之上、浮动输入胶囊之下。
+  /// 有预模糊壁纸时这条带只裁整窗壁纸的对应位置：`bottom` 只移动窗口，
+  /// 模糊图仍按全屏 cover + center 对齐，键盘弹起时壁纸不会重新取景。
+  /// 没有时同样回落到实时 BackdropFilter。输入胶囊自身不叠模糊。
+  /// 只在 AR 开时入 Stack；位于列表之上、浮动输入胶囊之下。
   Widget _buildBottomScrim(
     Color color,
     double composerReserve,
-    double keyboardInset,
-  ) {
+    double keyboardInset, {
+    ui.Image? frostedScene,
+    Size? screenSize,
+  }) {
     final height = composerReserve + FrostedChromeBand.fadeLength;
     return FrostedChromeBand(
       bottom: keyboardInset,
       height: height,
       solidAtTop: false,
+      frostedScene: frostedScene,
+      screenSize: screenSize,
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -5862,7 +5890,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
 
   /// 磨砂玻璃底：给浮动顶栏按钮 / 标题胶囊 / 输入栏用。
   /// 材质统一走 [FrostedChrome]，和输入胶囊共用同一套填充 / 描边；
-  /// 模糊由顶栏带 / 输入栏带各一个降采样 BackdropFilter 提供。
+  /// 模糊由顶栏带 / 输入栏带提供：有壁纸时是预模糊整窗壁纸的裁剪窗口，
+  /// 没有时才回落到实时 BackdropFilter。
   Widget _frostedGlass({
     required BorderRadius borderRadius,
     required Widget child,

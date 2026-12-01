@@ -1,17 +1,22 @@
-import 'dart:ui' show ImageFilter, TileMode;
+import 'dart:ui' as ui show Image, ImageFilter, TileMode;
 
 import 'package:flutter/material.dart';
 
 /// 浮动磨砂 chrome（顶栏胶囊 + 输入胶囊）的唯一材质来源。
 ///
 /// 两条「带」的架构保持不变：顶栏带（状态栏 + 浮动顶栏 + 渐隐）与输入栏带
-/// （保留区 + 渐隐）各跑一次 [BackdropFilter]。胶囊本身不跑 BackdropFilter，
-/// 只保留填充 / 发丝描边，坐在已经模糊的带上。因此滚到顶栏或输入栏下面的
-/// 气泡文字由带统一打散，不会出现第三、第四个实时模糊。
+/// （保留区 + 渐隐）。胶囊本身不跑模糊，只保留填充 / 发丝描边，坐在已经
+/// 模糊的带上。因此滚到顶栏或输入栏下面的气泡文字由带统一打散，不会出现
+/// 第三、第四个实时模糊。
 ///
-/// 实时滤镜是 sigma 32 的 [ImageFilter.blur]；不再用 scale 0.25 的
-/// compose 显式降采样——那在 Impeller 上会把气泡文字画成 1/4 大小的残影，
-/// 落到状态栏 / 带上沿。降采样常量仅为测试保留，不参与实时滤镜。
+/// 有场景照片时带不再跑 [BackdropFilter]：直接把预模糊、钉住的整窗壁纸
+/// 裁成一条窗口（见 [FrostedChromeBand.frostedScene]），照片和滚动列表都
+/// 不必每帧重新模糊。没有照片 / 首帧还没有模糊副本时才回落到 sigma 32 的
+/// 实时 [ui.ImageFilter.blur]。
+///
+/// 实时滤镜保持 sigma 32；不再用 scale 0.25 的 compose 显式降采样——那在
+/// Impeller 上会把气泡文字画成 1/4 大小的残影，落到状态栏 / 带上沿。
+/// 降采样常量仅为历史测试保留，不参与实时滤镜。
 /// 填充、sigma、tileMode 与描边都放在这里，避免漂移。
 /// 不引入任何第三方玻璃 / liquid-glass 库。
 abstract final class FrostedChromeMaterial {
@@ -27,18 +32,18 @@ abstract final class FrostedChromeMaterial {
   static const double backdropBlurSigma = blurSigma * blurDownsample;
 
   /// 模糊边缘采样方式。先用 Flutter 默认的 clamp；若带边缘出现硬边，
-  /// 后续可只改这里为 [TileMode.decal]，不影响其他材质参数。
-  static const TileMode backdropTileMode = TileMode.clamp;
+  /// 后续可只改这里为 [ui.TileMode.decal]，不影响其他材质参数。
+  static const ui.TileMode backdropTileMode = ui.TileMode.clamp;
 
   /// 顶栏带和输入栏带共用的模糊滤镜：直接 sigma 32 模糊。
-  /// 不用 [ImageFilter.matrix] / [ImageFilter.compose]：显式的 0.25 缩放
+  /// 不用 [ui.ImageFilter.matrix] / [ui.ImageFilter.compose]：显式的 0.25 缩放
   /// 曾让 1/4 大小的文字残影出现在状态栏 / 带上沿。
-  static final ImageFilter _backdropFilter = _buildBackdropFilter();
+  static final ui.ImageFilter _backdropFilter = _buildBackdropFilter();
 
-  static ImageFilter get backdropFilter => _backdropFilter;
+  static ui.ImageFilter get backdropFilter => _backdropFilter;
 
-  static ImageFilter _buildBackdropFilter() {
-    return ImageFilter.blur(
+  static ui.ImageFilter _buildBackdropFilter() {
+    return ui.ImageFilter.blur(
       sigmaX: blurSigma,
       sigmaY: blurSigma,
       tileMode: backdropTileMode,
@@ -223,8 +228,16 @@ abstract final class FrostedContentFade {
   }
 }
 
-/// 顶栏 / 输入栏的模糊带：整块 rect 只跑一个降采样 [BackdropFilter]，
-/// 再叠当前 scrim 渐变。带本身不拦截滚动 / 点击，胶囊仍然单独可点。
+/// 顶栏 / 输入栏的模糊带：叠当前 scrim 渐变，再整体渐隐。带本身不拦截
+/// 滚动 / 点击，胶囊仍然单独可点。
+///
+/// [frostedScene] 非空时带只是一个「窗口」：把已经预模糊、钉住的整窗壁纸
+/// 按全屏 `BoxFit.cover` + `Alignment.center` 摆好，再裁出自己这一段。
+/// 照片、壁纸裁切和键盘高度都不会让这段窗口重新取景；同一帧滚动时也
+/// 不再对整条带跑 [BackdropFilter]。
+///
+/// 没有 [frostedScene]（首帧 / 用户图还没解码 / 纯 CSS）时，保留原来的
+/// 实时 sigma 32 [BackdropFilter]，避免首帧和没有照片的主题变透明。
 ///
 /// 带的外缘用 [ShaderMask] + [BlendMode.dstIn] 把「模糊 + 着色」当成一个
 /// 整体做 alpha 渐隐：实心区保持完全不透明，[fadeLength] 内一路淡到全透明，
@@ -237,6 +250,8 @@ class FrostedChromeBand extends StatelessWidget {
     this.top,
     this.bottom,
     this.solidAtTop = true,
+    this.frostedScene,
+    this.screenSize,
   });
 
   /// 实心区之后（[solidAtTop] 为 false 时是之前）的霜面渐隐长度（dp）。
@@ -253,6 +268,46 @@ class FrostedChromeBand extends StatelessWidget {
   /// true：带顶是实心霜面，往下渐隐（顶栏带）。
   /// false：带顶透明，往底部实心霜面渐隐（输入栏带）。
   final bool solidAtTop;
+
+  /// 预模糊的整窗壁纸。非空时走「裁剪窗口」路径，不建 [BackdropFilter]。
+  final ui.Image? frostedScene;
+
+  /// 整窗逻辑尺寸（忽略 viewInsets）。模糊窗口按它铺满，带只负责裁剪。
+  final Size? screenSize;
+
+  /// 带在整窗坐标系里的顶边：底部带要把 keyboardInset 算进去。
+  double _bandTopFor(Size screen) {
+    final topEdge = top;
+    if (topEdge != null) return topEdge;
+    final bottomEdge = bottom;
+    if (bottomEdge != null) return screen.height - bottomEdge - height;
+    return 0;
+  }
+
+  /// 整窗壁纸窗口：全屏 RawImage 平移到带的坐标系，再由外层 ClipRect 裁切。
+  Widget _buildSceneWindow(Size screen) {
+    final bandTop = _bandTopFor(screen);
+    return ClipRect(
+      child: OverflowBox(
+        alignment: Alignment.topLeft,
+        minWidth: screen.width,
+        maxWidth: screen.width,
+        minHeight: screen.height,
+        maxHeight: screen.height,
+        child: Transform.translate(
+          offset: Offset(0, -bandTop),
+          child: RawImage(
+            image: frostedScene,
+            width: screen.width,
+            height: screen.height,
+            fit: BoxFit.cover,
+            alignment: Alignment.center,
+            filterQuality: FilterQuality.medium,
+          ),
+        ),
+      ),
+    );
+  }
 
   /// 供 [ShaderMask] 使用的 alpha 渐变：实心区纯白（保留），外缘透明（擦除）。
   static LinearGradient maskGradient({
@@ -281,6 +336,34 @@ class FrostedChromeBand extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scene = frostedScene;
+    // 没显式传整窗尺寸时退回当前 MediaQuery；只要拿到场景图就走裁剪窗口。
+    final screen = screenSize ?? MediaQuery.maybeOf(context)?.size;
+    final useScene = scene != null && screen != null;
+    final Widget material;
+    if (useScene) {
+      material = Stack(
+        fit: StackFit.expand,
+        clipBehavior: Clip.none,
+        children: [
+          _buildSceneWindow(screen),
+          // tint 保持在模糊层之上，alpha 和没有照片时完全一致。
+          DecoratedBox(
+            decoration: BoxDecoration(gradient: gradient),
+            child: const SizedBox.expand(),
+          ),
+        ],
+      );
+    } else {
+      material = BackdropFilter(
+        filter: FrostedChromeMaterial.backdropFilter,
+        child: DecoratedBox(
+          decoration: BoxDecoration(gradient: gradient),
+          // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
+          child: const SizedBox.expand(),
+        ),
+      );
+    }
     return Positioned(
       top: top,
       left: 0,
@@ -294,16 +377,7 @@ class FrostedChromeBand extends StatelessWidget {
             height: height,
             solidAtTop: solidAtTop,
           ).createShader(bounds),
-          child: ClipRect(
-            child: BackdropFilter(
-              filter: FrostedChromeMaterial.backdropFilter,
-              child: DecoratedBox(
-                decoration: BoxDecoration(gradient: gradient),
-                // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
-                child: const SizedBox.expand(),
-              ),
-            ),
-          ),
+          child: ClipRect(child: material),
         ),
       ),
     );
