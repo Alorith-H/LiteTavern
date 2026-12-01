@@ -589,7 +589,7 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
   final effective = await CustomThemeStore.resolveForChat(chatId);
   final scenes = themes
       .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
-      .toList(growable: false);
+      .toList(growable: true);
   final bubblePresets = themes
       .where(
         (t) =>
@@ -608,215 +608,289 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
   final hasChromePresets = chromePresets.isNotEmpty;
   if (!context.mounted) return false;
 
+  var changed = false;
+  var currentBg = effective.backgroundId;
+  var explicitNone = override != null && override.isEmpty;
   final selected = await showModalBottomSheet<_AppearancePick>(
     context: context,
     showDragHandle: true,
     isScrollControlled: true,
     builder: (ctx) {
-      final scheme = Theme.of(ctx).colorScheme;
-      final currentBg = effective.backgroundId;
-      final currentBubbles = effective.bubblesId;
-      final currentRichText = effective.richTextId;
-      final currentChrome = effective.chromeId;
-      final explicitNone = override != null && override.isEmpty;
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '这段聊天的外观',
-                  style: TextStyle(
-                    fontSize: AppType.body,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  hasChromePresets
-                      ? '背景、气泡、富文本和其它控件可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。'
-                      : '背景、气泡和富文本可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。',
-                  style: TextStyle(
-                    fontSize: AppType.caption,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('不使用自定义主题'),
-                  subtitle: Text(
-                    hasChromePresets
-                        ? '不用主题背景、气泡、富文本和控件，回到原来的外观'
-                        : '不用主题背景、气泡和富文本，回到原来的外观',
-                  ),
-                  trailing: explicitNone
-                      ? Icon(Icons.check, color: scheme.primary, size: 20)
-                      : null,
-                  onTap: () =>
-                      Navigator.pop(ctx, const _AppearancePick.clearAll()),
-                ),
-                const Divider(height: 1),
-                Padding(
-                  padding: const EdgeInsets.only(top: 14, bottom: 8),
-                  child: Text(
-                    '背景',
-                    style: TextStyle(
-                      fontSize: AppType.caption,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: scenes.length,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 3,
-                    mainAxisSpacing: 8,
-                    crossAxisSpacing: 8,
-                    childAspectRatio: 0.85,
-                  ),
-                  itemBuilder: (context, i) {
-                    final theme = scenes[i];
-                    final selectedBg = !explicitNone && currentBg == theme.id;
-                    return _BackgroundThumb(
-                      theme: theme,
-                      selected: selectedBg,
-                      onTap: () => Navigator.pop(
-                        ctx,
-                        _AppearancePick.background(theme.id),
-                      ),
-                    );
-                  },
-                ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 4),
-                  child: Text(
-                    '气泡',
-                    style: TextStyle(
-                      fontSize: AppType.caption,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('跟随背景 / 默认'),
-                  subtitle: const Text('场景背景用半透明气泡；否则用应用默认'),
-                  trailing: !explicitNone && currentBubbles == null
-                      ? Icon(Icons.check, color: scheme.primary, size: 20)
-                      : null,
-                  onTap: () =>
-                      Navigator.pop(ctx, const _AppearancePick.bubbles(null)),
-                ),
-                for (final theme in bubblePresets)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(theme.name),
-                    subtitle: Text(
-                      theme.isBuiltIn ? '预设气泡样式' : '我的气泡 CSS',
+      return StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final scheme = Theme.of(ctx).colorScheme;
+          final currentBubbles = effective.bubblesId;
+          final currentRichText = effective.richTextId;
+          final currentChrome = effective.chromeId;
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '这段聊天的外观',
                       style: TextStyle(
-                        fontSize: AppType.caption,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    trailing: !explicitNone && currentBubbles == theme.id
-                        ? Icon(Icons.check, color: scheme.primary, size: 20)
-                        : null,
-                    onTap: () =>
-                        Navigator.pop(ctx, _AppearancePick.bubbles(theme.id)),
-                  ),
-                Padding(
-                  padding: const EdgeInsets.only(top: 16, bottom: 4),
-                  child: Text(
-                    '富文本',
-                    style: TextStyle(
-                      fontSize: AppType.caption,
-                      fontWeight: FontWeight.w600,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('默认富文本 / 跟随默认'),
-                  subtitle: const Text('使用应用默认的富文本样式'),
-                  trailing: !explicitNone && currentRichText == null
-                      ? Icon(Icons.check, color: scheme.primary, size: 20)
-                      : null,
-                  onTap: () =>
-                      Navigator.pop(ctx, const _AppearancePick.richText(null)),
-                ),
-                for (final theme in richTextPresets)
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(theme.name),
-                    subtitle: Text(
-                      theme.isBuiltIn ? '预设富文本样式' : '我的富文本 CSS',
-                      style: TextStyle(
-                        fontSize: AppType.caption,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    trailing: !explicitNone && currentRichText == theme.id
-                        ? Icon(Icons.check, color: scheme.primary, size: 20)
-                        : null,
-                    onTap: () =>
-                        Navigator.pop(ctx, _AppearancePick.richText(theme.id)),
-                  ),
-                if (hasChromePresets) ...[
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16, bottom: 4),
-                    child: Text(
-                      '其它控件',
-                      style: TextStyle(
-                        fontSize: AppType.caption,
+                        fontSize: AppType.body,
                         fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      hasChromePresets
+                          ? '背景、气泡、富文本和其它控件可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。'
+                          : '背景、气泡和富文本可以分开选，像换壁纸一样。未选的件用应用默认（背景默认图书馆）。',
+                      style: TextStyle(
+                        fontSize: AppType.caption,
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('跟随默认 / 不使用控件皮肤'),
-                    subtitle: const Text('使用应用默认的控件样式'),
-                    trailing: !explicitNone && currentChrome == null
-                        ? Icon(Icons.check, color: scheme.primary, size: 20)
-                        : null,
-                    onTap: () =>
-                        Navigator.pop(ctx, const _AppearancePick.chrome(null)),
-                  ),
-                  for (final theme in chromePresets)
+                    const SizedBox(height: 8),
                     ListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: Text(theme.name),
+                      title: const Text('不使用自定义主题'),
                       subtitle: Text(
-                        theme.isBuiltIn ? '预设控件样式' : '我的控件 CSS',
-                        style: TextStyle(
-                          fontSize: AppType.caption,
-                          color: scheme.onSurfaceVariant,
-                        ),
+                        hasChromePresets
+                            ? '不用主题背景、气泡、富文本和控件，回到原来的外观'
+                            : '不用主题背景、气泡和富文本，回到原来的外观',
                       ),
-                      trailing: !explicitNone && currentChrome == theme.id
+                      trailing: explicitNone
                           ? Icon(Icons.check, color: scheme.primary, size: 20)
                           : null,
                       onTap: () =>
-                          Navigator.pop(ctx, _AppearancePick.chrome(theme.id)),
+                          Navigator.pop(ctx, const _AppearancePick.clearAll()),
                     ),
-                ],
-              ],
+                    const Divider(height: 1),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 14, bottom: 8),
+                      child: Text(
+                        '背景',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: scenes.length + 1,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 3,
+                            mainAxisSpacing: 8,
+                            crossAxisSpacing: 8,
+                            childAspectRatio: 0.85,
+                          ),
+                      itemBuilder: (context, i) {
+                        if (i == scenes.length) {
+                          return _UploadBackgroundTile(
+                            onTap: () async {
+                              final uploaded =
+                                  await _uploadBackgroundFromAlbum();
+                              if (uploaded == null || !ctx.mounted) return;
+                              await CustomThemeStore.setChatPart(
+                                chatId,
+                                backgroundId: uploaded.id,
+                              );
+                              changed = true;
+                              setLocal(() {
+                                scenes.removeWhere(
+                                  (theme) => theme.id == uploaded.id,
+                                );
+                                scenes.add(uploaded);
+                                currentBg = uploaded.id;
+                                explicitNone = false;
+                              });
+                            },
+                          );
+                        }
+                        final theme = scenes[i];
+                        final selectedBg =
+                            !explicitNone && currentBg == theme.id;
+                        return _BackgroundThumb(
+                          theme: theme,
+                          selected: selectedBg,
+                          onTap: () => Navigator.pop(
+                            ctx,
+                            _AppearancePick.background(theme.id),
+                          ),
+                          onLongPress: theme.isBuiltIn
+                              ? null
+                              : () async {
+                                  if (!await _confirmDeleteBackground(
+                                    ctx,
+                                    theme,
+                                  )) {
+                                    return;
+                                  }
+                                  await CustomThemeStore.delete(theme.id);
+                                  _clearDeletedBackgroundSetting(theme.id);
+                                  if (!ctx.mounted) return;
+                                  var next = currentBg;
+                                  if (next == theme.id) {
+                                    await CustomThemeStore.setChatPart(
+                                      chatId,
+                                      backgroundId:
+                                          CustomThemeStore.defaultChatThemeId,
+                                    );
+                                    next = CustomThemeStore.defaultChatThemeId;
+                                    changed = true;
+                                  }
+                                  setLocal(() {
+                                    scenes.removeWhere(
+                                      (item) => item.id == theme.id,
+                                    );
+                                    currentBg = next;
+                                  });
+                                },
+                        );
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(
+                        '气泡',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('跟随背景 / 默认'),
+                      subtitle: const Text('场景背景用半透明气泡；否则用应用默认'),
+                      trailing: !explicitNone && currentBubbles == null
+                          ? Icon(Icons.check, color: scheme.primary, size: 20)
+                          : null,
+                      onTap: () => Navigator.pop(
+                        ctx,
+                        const _AppearancePick.bubbles(null),
+                      ),
+                    ),
+                    for (final theme in bubblePresets)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(theme.name),
+                        subtitle: Text(
+                          theme.isBuiltIn ? '预设气泡样式' : '我的气泡 CSS',
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        trailing: !explicitNone && currentBubbles == theme.id
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () => Navigator.pop(
+                          ctx,
+                          _AppearancePick.bubbles(theme.id),
+                        ),
+                      ),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16, bottom: 4),
+                      child: Text(
+                        '富文本',
+                        style: TextStyle(
+                          fontSize: AppType.caption,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('默认富文本 / 跟随默认'),
+                      subtitle: const Text('使用应用默认的富文本样式'),
+                      trailing: !explicitNone && currentRichText == null
+                          ? Icon(Icons.check, color: scheme.primary, size: 20)
+                          : null,
+                      onTap: () => Navigator.pop(
+                        ctx,
+                        const _AppearancePick.richText(null),
+                      ),
+                    ),
+                    for (final theme in richTextPresets)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(theme.name),
+                        subtitle: Text(
+                          theme.isBuiltIn ? '预设富文本样式' : '我的富文本 CSS',
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        trailing: !explicitNone && currentRichText == theme.id
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () => Navigator.pop(
+                          ctx,
+                          _AppearancePick.richText(theme.id),
+                        ),
+                      ),
+                    if (hasChromePresets) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 16, bottom: 4),
+                        child: Text(
+                          '其它控件',
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('跟随默认 / 不使用控件皮肤'),
+                        subtitle: const Text('使用应用默认的控件样式'),
+                        trailing: !explicitNone && currentChrome == null
+                            ? Icon(Icons.check, color: scheme.primary, size: 20)
+                            : null,
+                        onTap: () => Navigator.pop(
+                          ctx,
+                          const _AppearancePick.chrome(null),
+                        ),
+                      ),
+                      for (final theme in chromePresets)
+                        ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(theme.name),
+                          subtitle: Text(
+                            theme.isBuiltIn ? '预设控件样式' : '我的控件 CSS',
+                            style: TextStyle(
+                              fontSize: AppType.caption,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          trailing: !explicitNone && currentChrome == theme.id
+                              ? Icon(
+                                  Icons.check,
+                                  color: scheme.primary,
+                                  size: 20,
+                                )
+                              : null,
+                          onTap: () => Navigator.pop(
+                            ctx,
+                            _AppearancePick.chrome(theme.id),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              ),
             ),
-          ),
-        ),
+          );
+        },
       );
     },
   );
-  if (selected == null) return false;
+  if (selected == null) return changed;
   if (selected.clearAll) {
     await CustomThemeStore.bindChat(chatId, CustomThemeStore.noThemeId);
     return true;
@@ -901,9 +975,116 @@ class _ThemeThumb extends StatelessWidget {
     if (asset != null && asset.trim().isNotEmpty) {
       return Image.asset(asset, fit: BoxFit.cover);
     }
-    return ColoredBox(
-      color: Theme.of(context).colorScheme.surfaceContainerHighest,
-      child: const Center(child: Icon(Icons.image_outlined, size: 28)),
+    // 用户上传的背景只落在主题资源目录里，没有 bundledAsset；从磁盘直接
+    // 预览。文件缺失 / 路径不安全时 helper 返回 null，回落到占位图标。
+    final file = CustomThemeStore.backgroundImageFile(theme);
+    if (file != null) {
+      return Image.file(
+        file,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) => _placeholder(context),
+      );
+    }
+    return _placeholder(context);
+  }
+
+  Widget _placeholder(BuildContext context) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Center(child: Icon(Icons.image_outlined, size: 28)),
+  );
+}
+
+/// 从相册挑一张图，写进用户主题目录；取消 / 失败返回 null。
+Future<CustomTheme?> _uploadBackgroundFromAlbum() async {
+  final picked = await FilePicker.platform.pickFiles(
+    type: FileType.image,
+    withData: false,
+  );
+  final file = picked?.files.single;
+  final path = file?.path;
+  if (path == null || path.trim().isEmpty) return null;
+  final bytes = await File(path).readAsBytes();
+  if (bytes.isEmpty) return null;
+  return CustomThemeStore.saveUploadedBackground(
+    bytes: bytes,
+    fileName: file!.name,
+  );
+}
+
+/// 删除用户背景后，把仍指向它的应用默认 / 首页壁纸改回图书馆。
+void _clearDeletedBackgroundSetting(String id) {
+  if (AppSettings.defaultBackgroundId == id) {
+    AppSettings.defaultBackgroundId = AppSettings.kDefaultBackgroundId;
+  }
+  if (AppSettings.homeBackgroundId == id) {
+    AppSettings.homeBackgroundId = AppSettings.kDefaultBackgroundId;
+  }
+}
+
+/// 删除用户上传背景前的确认；内置预设永远返回 false。
+Future<bool> _confirmDeleteBackground(
+  BuildContext context,
+  CustomTheme theme,
+) async {
+  if (theme.isBuiltIn) return false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('删除背景'),
+      content: Text('删除「${theme.name}」？删除后会回到图书馆。'),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(ctx, false),
+          child: const Text('取消'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('删除'),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
+/// 网格最后一格：上传背景动作，不是场景照片。
+class _UploadBackgroundTile extends StatelessWidget {
+  const _UploadBackgroundTile({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(_BackgroundThumb._radius),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(_BackgroundThumb._radius),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.add_photo_alternate_outlined,
+              size: 28,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '上传背景',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -916,6 +1097,7 @@ class _BackgroundThumb extends StatelessWidget {
     required this.theme,
     required this.selected,
     required this.onTap,
+    this.onLongPress,
   });
 
   /// 选中环厚度：3dp，明显粗于未选中的 1dp 发丝线。
@@ -926,11 +1108,15 @@ class _BackgroundThumb extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// 仅用户上传的背景可长按删除；内置预设传 null。
+  final VoidCallback? onLongPress;
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(_radius),
       child: Stack(
         fit: StackFit.expand,
@@ -1005,7 +1191,7 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
   final themes = await CustomThemeStore.list();
   final scenes = themes
       .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
-      .toList(growable: false);
+      .toList(growable: true);
   final bubblePresets = themes
       .where(
         (t) =>
@@ -1031,7 +1217,7 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
       return SafeArea(
         child: StatefulBuilder(
           builder: (ctx, setLocal) {
-            final bg = AppSettings.defaultBackgroundId;
+            var bg = AppSettings.defaultBackgroundId;
             final bub = AppSettings.defaultBubblesId;
             final rich = AppSettings.defaultRichTextId;
             final chrome = AppSettings.defaultChromeId;
@@ -1072,7 +1258,7 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
                     GridView.builder(
                       shrinkWrap: true,
                       physics: const NeverScrollableScrollPhysics(),
-                      itemCount: scenes.length,
+                      itemCount: scenes.length + 1,
                       gridDelegate:
                           const SliverGridDelegateWithFixedCrossAxisCount(
                             crossAxisCount: 3,
@@ -1081,6 +1267,23 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
                             childAspectRatio: 0.85,
                           ),
                       itemBuilder: (context, i) {
+                        if (i == scenes.length) {
+                          return _UploadBackgroundTile(
+                            onTap: () async {
+                              final uploaded =
+                                  await _uploadBackgroundFromAlbum();
+                              if (uploaded == null || !ctx.mounted) return;
+                              AppSettings.defaultBackgroundId = uploaded.id;
+                              setLocal(() {
+                                scenes.removeWhere(
+                                  (theme) => theme.id == uploaded.id,
+                                );
+                                scenes.add(uploaded);
+                                bg = uploaded.id;
+                              });
+                            },
+                          );
+                        }
                         final theme = scenes[i];
                         final selected = bg == theme.id;
                         return _BackgroundThumb(
@@ -1088,8 +1291,32 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
                           selected: selected,
                           onTap: () {
                             AppSettings.defaultBackgroundId = theme.id;
-                            setLocal(() {});
+                            setLocal(() => bg = theme.id);
                           },
+                          onLongPress: theme.isBuiltIn
+                              ? null
+                              : () async {
+                                  if (!await _confirmDeleteBackground(
+                                    ctx,
+                                    theme,
+                                  )) {
+                                    return;
+                                  }
+                                  await CustomThemeStore.delete(theme.id);
+                                  _clearDeletedBackgroundSetting(theme.id);
+                                  if (!ctx.mounted) return;
+                                  var next = bg;
+                                  if (next == theme.id) {
+                                    next = AppSettings.kDefaultBackgroundId;
+                                    AppSettings.defaultBackgroundId = next;
+                                  }
+                                  setLocal(() {
+                                    scenes.removeWhere(
+                                      (item) => item.id == theme.id,
+                                    );
+                                    bg = next;
+                                  });
+                                },
                         );
                       },
                     ),
@@ -1233,7 +1460,7 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
   final themes = await CustomThemeStore.list();
   final scenes = themes
       .where((t) => t.id.startsWith('builtin_bg_') || t.hasBackground)
-      .toList(growable: false);
+      .toList(growable: true);
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
@@ -1244,7 +1471,7 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
       return SafeArea(
         child: StatefulBuilder(
           builder: (ctx, setLocal) {
-            final current = AppSettings.homeBackgroundId;
+            var current = AppSettings.homeBackgroundId;
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               child: Column(
@@ -1270,7 +1497,7 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                   GridView.builder(
                     shrinkWrap: true,
                     physics: const NeverScrollableScrollPhysics(),
-                    itemCount: scenes.length,
+                    itemCount: scenes.length + 1,
                     gridDelegate:
                         const SliverGridDelegateWithFixedCrossAxisCount(
                           crossAxisCount: 3,
@@ -1279,6 +1506,22 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                           childAspectRatio: 0.85,
                         ),
                     itemBuilder: (context, i) {
+                      if (i == scenes.length) {
+                        return _UploadBackgroundTile(
+                          onTap: () async {
+                            final uploaded = await _uploadBackgroundFromAlbum();
+                            if (uploaded == null || !ctx.mounted) return;
+                            AppSettings.homeBackgroundId = uploaded.id;
+                            setLocal(() {
+                              scenes.removeWhere(
+                                (theme) => theme.id == uploaded.id,
+                              );
+                              scenes.add(uploaded);
+                              current = uploaded.id;
+                            });
+                          },
+                        );
+                      }
                       final theme = scenes[i];
                       final selected = current == theme.id;
                       return _BackgroundThumb(
@@ -1286,8 +1529,32 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                         selected: selected,
                         onTap: () {
                           AppSettings.homeBackgroundId = theme.id;
-                          setLocal(() {});
+                          setLocal(() => current = theme.id);
                         },
+                        onLongPress: theme.isBuiltIn
+                            ? null
+                            : () async {
+                                if (!await _confirmDeleteBackground(
+                                  ctx,
+                                  theme,
+                                )) {
+                                  return;
+                                }
+                                await CustomThemeStore.delete(theme.id);
+                                _clearDeletedBackgroundSetting(theme.id);
+                                if (!ctx.mounted) return;
+                                var next = current;
+                                if (next == theme.id) {
+                                  next = AppSettings.kDefaultBackgroundId;
+                                  AppSettings.homeBackgroundId = next;
+                                }
+                                setLocal(() {
+                                  scenes.removeWhere(
+                                    (item) => item.id == theme.id,
+                                  );
+                                  current = next;
+                                });
+                              },
                       );
                     },
                   ),

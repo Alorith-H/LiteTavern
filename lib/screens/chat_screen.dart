@@ -185,7 +185,7 @@ class ChatScreen extends StatefulWidget {
 /// 输入栏「+」菜单里的动作：相册 + 当前助手模式的快捷动作。
 enum _ComposerAction { album, impersonate, suggestions }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   CharacterCard? _card;
 
   /// 群聊状态（单聊为 null / 空）
@@ -315,6 +315,21 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 之前保持透明，避免先画在估算位置再跳下去（列表仍在树里完整布局）。
   bool _listRevealed = false;
 
+  /// 隐藏期间实际构建过的 HTML 气泡 key：出图 / 失败后才可以显示列表。
+  final Set<String> _revealHtmlKeys = <String>{};
+
+  /// 进入本页时是否已有非空访问快照：即使列表被揭示门禁藏着，也不要把
+  /// 用户上次停在中间的位置重新收敛到底部。
+  bool _openedWithSnapshot = false;
+
+  /// 等待气泡出图的兜底：超时后不再扣着列表（气泡仍会随后替换）。
+  bool _revealTimedOut = false;
+  Timer? _revealTimer;
+  bool _revealCheckScheduled = false;
+
+  /// 上一帧的键盘 inset：变化时把「本来在底部」的列表重新钉到底。
+  double? _lastKeyboardInset;
+
   /// 收敛进行中：期间冻结跟随判定（[_followScroll] 保持 false）
   bool _locating = false;
 
@@ -428,11 +443,19 @@ class _ChatScreenState extends State<ChatScreen> {
     // 重进聊天：消息快照和上次布局一起读出，第一帧就落在上次的位置。
     final snapshot = ChatVisitCache.instance.read(_convId);
     final layout = ChatVisitCache.instance.readLayout(_convId);
+    _openedWithSnapshot = snapshot != null && snapshot.isNotEmpty;
     final hideListOnOpen = shouldHideListOnOpen(
       hasNonemptySnapshot: snapshot != null && snapshot.isNotEmpty,
     );
-    // 有快照必须第一帧可见；隐藏只留给没有快照的第一次进入。
-    _listRevealed = !hideListOnOpen;
+    // 有快照也不再无条件第一帧就显示消息面：主题 / HTML 气泡图还没就绪时
+    // 会先闪一帧浅色 Flutter 壳。AR 关着没有主题层，仍保持 v0.47 的立即显示。
+    _listRevealed = !hideListOnOpen && !AppSettings.advancedRenderingEnabled;
+    WidgetsBinding.instance.addObserver(this);
+    _revealTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (!mounted) return;
+      _revealTimedOut = true;
+      _scheduleRevealCheck();
+    });
     if (snapshot != null && !hideListOnOpen) {
       _messages = snapshot;
       final intendedBottom =
@@ -460,6 +483,7 @@ class _ChatScreenState extends State<ChatScreen> {
         }
         // 用户上次停在中间：只把旧位置夹进新范围，绝不偷回底部。
         _initialLocated = true;
+        _scheduleRevealCheck();
         if (!_scrollCtrl.hasClients) return;
         final pos = _scrollCtrl.position;
         final clamped = clampScrollOffset(pos.pixels, pos.maxScrollExtent);
@@ -506,7 +530,10 @@ class _ChatScreenState extends State<ChatScreen> {
       (AppSettings.bubbleJavascriptEnabled || _htmlRenderer.captureUnsupported);
 
   void _onHtmlRendererChanged() {
-    if (!mounted || !_htmlRenderer.captureUnsupported) return;
+    if (!mounted) return;
+    // 气泡图刚出图 / 刚判定失败：如果列表还在等它，下一帧再看能不能揭开。
+    _scheduleRevealCheck();
+    if (!_htmlRenderer.captureUnsupported) return;
     // 之前缓存的占位 / 图片行要按「实时 WebView」路径重建。
     _clearMessageCache();
     setState(() {});
@@ -592,6 +619,8 @@ class _ChatScreenState extends State<ChatScreen> {
     _impersonateClient?.dispose();
     _impersonateClient = null;
     _reSettleTimer?.cancel();
+    _revealTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _speechSub?.cancel();
     _speech?.stop();
     _api.dispose();
@@ -605,6 +634,21 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
+  @override
+  void didChangeMetrics() {
+    // 键盘 / 旋转改变视口时，列表 padding 会随之增长。如果用户本来就在
+    // 底部，下一帧把位置重新钉到新的 maxScrollExtent，末条气泡不会被
+    // 键盘顶到输入栏后面。
+    if (!mounted) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_followScroll || !_scrollCtrl.hasClients) return;
+      final pos = _scrollCtrl.position;
+      if (pos.pixels < pos.maxScrollExtent) {
+        _scrollCtrl.jumpTo(pos.maxScrollExtent);
+      }
+    });
+  }
+
   // ------------------------------------------------------------- 加载 --
 
   /// 文件消息即将替换首帧快照：判断是否需要再跑一轮 locate / settle。
@@ -614,7 +658,7 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 的隐藏只由 [_listRevealed] 在首次打开时决定。
   bool _prepareLoadedMessages(List<ChatMessage> loaded) {
     final restart = shouldRestartInitialReveal(
-      revealed: _listRevealed,
+      revealed: _listRevealed || _openedWithSnapshot,
       contentChanged: chatMessageListsDiffer(_messages, loaded),
     );
     if (restart) _abortLocateForReload();
@@ -1268,11 +1312,75 @@ class _ChatScreenState extends State<ChatScreen> {
     _followScroll = true;
     _scrollCtrl.pinToMax = false;
     _rememberVisitLayout();
-    if (!_listRevealed) {
-      setState(() => _listRevealed = true);
-    }
+    _scheduleRevealCheck();
     if (_isReSettle) return; // 兜底轮结束，不再递归
     _scheduleReSettleIfRevealed();
+  }
+
+  void _scheduleRevealCheck() {
+    if (_listRevealed || _revealCheckScheduled) return;
+    _revealCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealCheckScheduled = false;
+      if (!mounted) return;
+      _maybeRevealList();
+    });
+  }
+
+  /// 主题与 HTML 气泡图都就绪、且列表在底部时才揭开消息面。
+  ///
+  /// 背景 / 顶栏 / 输入栏不受影响，它们从第一帧就画。隐藏期间列表仍在树里
+  /// 完整布局，HTML 气泡会照常排队出图；出图后由渲染器监听再次检查。
+  void _maybeRevealList() {
+    if (_listRevealed || !_initialLocated) return;
+    final themeResolved =
+        !AppSettings.advancedRenderingEnabled || _backgroundResolved;
+    if (!themeResolved) return;
+    var htmlSettled = true;
+    if (!_revealTimedOut) {
+      for (final key in _revealHtmlKeys) {
+        if (!_htmlRenderer.isSettled(key)) {
+          htmlSettled = false;
+          break;
+        }
+      }
+    }
+    var atBottom = true;
+    if (_followScroll && _scrollCtrl.hasClients) {
+      final pos = _scrollCtrl.position;
+      atBottom = pos.pixels >= pos.maxScrollExtent - 0.5;
+      if (!atBottom) {
+        // 先追到新的底部，下一帧再确认；不在这里直接揭开。
+        _scrollCtrl.jumpTo(pos.maxScrollExtent);
+        _scheduleRevealCheck();
+      }
+    }
+    if (!canRevealMessageList(
+      initialLocated: _initialLocated,
+      themeResolved: themeResolved,
+      htmlSettled: htmlSettled,
+      followBottom: _followScroll,
+      atBottom: atBottom,
+    )) {
+      return;
+    }
+    setState(() => _listRevealed = true);
+    _scheduleReSettleIfRevealed();
+  }
+
+  /// 键盘 inset 变化：只移动消息列表，场景 / 纯色背景保持整窗不动。
+  void _syncKeyboardInset(double inset) {
+    if (_lastKeyboardInset == inset) return;
+    _lastKeyboardInset = inset;
+    if (!_followScroll) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_followScroll || !_scrollCtrl.hasClients) return;
+      final pos = _scrollCtrl.position;
+      if (pos.pixels < pos.maxScrollExtent) {
+        _scrollCtrl.jumpTo(pos.maxScrollExtent);
+      }
+    });
+    _scheduleRevealCheck();
   }
 
   /// 收敛完成后 300ms 再跑一轮兜底（字体 / HTML 图片的二次布局）。
@@ -3910,6 +4018,8 @@ class _ChatScreenState extends State<ChatScreen> {
   void _clearMessageCache() {
     _msgCache.clear();
     _cacheKeys = const <String>[];
+    // 主题 / 消息身份变了：旧 key 的等待不再代表当前气泡。
+    _revealHtmlKeys.clear();
   }
 
   /// 消息列表变化时只失效真正受影响的气泡。
@@ -4043,6 +4153,12 @@ class _ChatScreenState extends State<ChatScreen> {
         novelWash == null &&
         AdvancedRendering.themeCssPaintsChatBackground(themeCss);
     final media = MediaQuery.of(context);
+    // 键盘高度：Scaffold 不再因键盘缩小 body，背景保持整窗；只有列表留白、
+    // 底部 scrim 和输入栏按这个 inset 让位。
+    final keyboardInset = keyboardBottomInset(media.viewInsets.bottom);
+    _syncKeyboardInset(keyboardInset);
+    // 列表未揭开时每帧都安排一次检查（主题 / 气泡图 / 底部条件满足后显示）。
+    if (!_listRevealed) _scheduleRevealCheck();
     // Android 上 HTML 气泡由原生隐藏 WebView 经 MethodChannel 截图，聊天页
     // Stack 里不能放 Flutter WebViewWidget：Android platform view 会无视
     // Stack 顺序 / IgnorePointer / 负 Positioned，盖住磨砂顶栏和输入栏，
@@ -4058,8 +4174,10 @@ class _ChatScreenState extends State<ChatScreen> {
     // AR 开时在输入栏保留区之上再留一段空隙，让末条气泡和 test-model
     // 标签停在胶囊上方，由底部 scrim 接住这段过渡。AR 关保持 v0.47 的 +12。
     final listBottomPadding =
-        composerReserve + (frostedChrome ? _listBottomGapAboveComposer : 12.0);
-    final htmlBottomInset = composerReserve;
+        composerReserve +
+        keyboardInset +
+        (frostedChrome ? _listBottomGapAboveComposer : 12.0);
+    final htmlBottomInset = composerReserve + keyboardInset;
     // 顶栏盒子底边（不含状态栏）与列表顶部留白。首颗完整气泡要明显低于
     // 顶栏胶囊，列表滚到最顶时也不能钻进 pills 后面。
     final headerBoxBottom =
@@ -4095,6 +4213,9 @@ class _ChatScreenState extends State<ChatScreen> {
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: Scaffold(
+        // 键盘不能缩小 body：背景是 Positioned.fill + BoxFit.cover，body 一缩
+        // 照片就会重新裁剪 / 居中。只让列表和输入栏按 viewInsets 让位。
+        resizeToAvoidBottomInset: false,
         // 背景层必须从第一帧就不透明：透明 scaffold 会让 Material 路由
         // 在转场时把上一页（浅色 HomeScreen）混进来。AR 关时保持 v0.47
         // 的 null（主题 scaffold，不画图书馆）。
@@ -4292,7 +4413,7 @@ class _ChatScreenState extends State<ChatScreen> {
             FrostedContentFade.wrap(
               enabled: frostedChrome,
               headerBottom: headerBoxBottom,
-              composerReserve: composerReserve,
+              composerReserve: composerReserve + keyboardInset,
               child: Opacity(
                 opacity: _listRevealed ? 1 : 0,
                 child: IgnorePointer(
@@ -4380,13 +4501,13 @@ class _ChatScreenState extends State<ChatScreen> {
             // 保留区 + 短尾巴，绝不铺满整屏。IgnorePointer 保证滚动 / 点击。
             if (frostedChrome) ...[
               _buildTopScrim(scrimColor, media.padding.top),
-              _buildBottomScrim(scrimColor, composerReserve),
+              _buildBottomScrim(scrimColor, composerReserve, keyboardInset),
             ],
             // 放在 overlay 之后：系统插件帧不会盖住输入区，浮动条始终可点。
             Positioned(
               left: 0,
               right: 0,
-              bottom: 0,
+              bottom: keyboardInset,
               child: _buildInputBar(scheme),
             ),
             if (frostedChrome)
@@ -4438,10 +4559,14 @@ class _ChatScreenState extends State<ChatScreen> {
   /// 整条带同样只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
   /// 输入胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
   /// 位于列表之上、浮动输入胶囊之下。
-  Widget _buildBottomScrim(Color color, double composerReserve) {
+  Widget _buildBottomScrim(
+    Color color,
+    double composerReserve,
+    double keyboardInset,
+  ) {
     final height = composerReserve + FrostedChromeBand.fadeLength;
     return FrostedChromeBand(
-      bottom: 0,
+      bottom: keyboardInset,
       height: height,
       solidAtTop: false,
       gradient: LinearGradient(
@@ -4687,10 +4812,17 @@ class _ChatScreenState extends State<ChatScreen> {
           width: width,
           estimatedHeight: estimated,
         );
+        // 主题 / 背景还没解析时先不排离屏截图：否则会先用未套主题的文档
+        // 占住渲染队列，第二 / 第一次进入的揭示反而要等更久。
         final imageEnabled =
-            !rawHtml ||
-            !(AppSettings.bubbleJavascriptEnabled ||
-                _htmlRenderer.captureUnsupported);
+            (_backgroundResolved || !AppSettings.advancedRenderingEnabled) &&
+            (!rawHtml ||
+                !(AppSettings.bubbleJavascriptEnabled ||
+                    _htmlRenderer.captureUnsupported));
+        // 列表未揭开时记下需要出图的气泡；全部出图后才允许显示消息面。
+        if (!_listRevealed && imageEnabled) {
+          _revealHtmlKeys.add(imageKey);
+        }
         final singleLink = rawHtml
             ? AdvancedRendering.singleHttpLink(text)
             : null;

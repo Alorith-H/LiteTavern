@@ -1721,6 +1721,13 @@ class AppSettings {
 
   /// 应用默认背景（场景 / 主题 id），默认图书馆。
   static const String kDefaultBackgroundId = 'builtin_bg_library';
+
+  /// 已移除的内置场景：旧设置 / 旧绑定残留时回落到图书馆。
+  static const String kRemovedBackgroundId = 'builtin_bg_tatami';
+
+  static String _backgroundIdOrFallback(String value) =>
+      value == kRemovedBackgroundId ? kDefaultBackgroundId : value;
+
   static const _kDefaultBackgroundId = 'appearance_default_background_id';
   static const _kDefaultBubblesId = 'appearance_default_bubbles_id';
   static const _kDefaultChromeId = 'appearance_default_chrome_id';
@@ -1729,7 +1736,7 @@ class AppSettings {
 
   static String get defaultBackgroundId {
     final v = (_sp.getString(_kDefaultBackgroundId) ?? '').trim();
-    return v.isEmpty ? kDefaultBackgroundId : v;
+    return _backgroundIdOrFallback(v.isEmpty ? kDefaultBackgroundId : v);
   }
 
   static set defaultBackgroundId(String v) {
@@ -1786,7 +1793,7 @@ class AppSettings {
   /// 首页壁纸，独立于聊天；默认图书馆。
   static String get homeBackgroundId {
     final v = (_sp.getString(_kHomeBackgroundId) ?? '').trim();
-    return v.isEmpty ? kDefaultBackgroundId : v;
+    return _backgroundIdOrFallback(v.isEmpty ? kDefaultBackgroundId : v);
   }
 
   static set homeBackgroundId(String v) {

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:litetavern/services/advanced_rendering.dart';
 import 'package:litetavern/services/custom_themes.dart';
+import 'package:litetavern/services/chat_background_cache.dart';
 import 'package:litetavern/services/html_plugins.dart';
 import 'package:litetavern/services/storage.dart';
 
@@ -978,22 +979,21 @@ final ok = a < b;
       ('builtin_bg_classroom', '教室', 'assets/chat_backgrounds/classroom.jpg'),
       ('builtin_bg_cafe', '咖啡馆', 'assets/chat_backgrounds/cafe.jpg'),
       ('builtin_bg_bedroom', '卧室', 'assets/chat_backgrounds/bedroom.jpg'),
-      ('builtin_bg_tatami', '和室', 'assets/chat_backgrounds/tatami.jpg'),
       ('builtin_bg_street', '雨夜街道', 'assets/chat_backgrounds/street.jpg'),
     ];
 
-    test('六个场景主题排在三个 CSS 预设之后，用户主题仍在最后', () async {
+    test('五个场景主题排在三个 CSS 预设之后，用户主题仍在最后', () async {
       await CustomThemeStore.save(
         const CustomTheme(id: 'scene_user', name: '用户主题', customCss: '.x{}'),
       );
       final all = await CustomThemeStore.list();
-      expect(all.take(9).map((t) => t.id).toList(), [
+      expect(all.take(8).map((t) => t.id).toList(), [
         'builtin_fresh',
         'builtin_novel',
         'builtin_highlight',
         ...scenes.map((s) => s.$1),
       ]);
-      expect(all.take(9).map((t) => t.name).toList(), [
+      expect(all.take(8).map((t) => t.name).toList(), [
         '清爽气泡',
         '小说',
         '对话高亮',
@@ -1001,7 +1001,7 @@ final ok = a < b;
       ]);
       expect(
         all.indexWhere((t) => t.id == 'scene_user'),
-        greaterThanOrEqualTo(9),
+        greaterThanOrEqualTo(8),
       );
       for (final (id, _, _) in scenes) {
         final theme = await CustomThemeStore.load(id);
@@ -1065,6 +1065,112 @@ final ok = a < b;
       final all = await CustomThemeStore.list();
       expect(all.map((t) => t.id), contains('builtin_bg_library'));
       expect(await CustomThemeStore.load('builtin_bg_library'), isNotNull);
+    });
+
+    test('和室已移除：目录只有五个场景', () async {
+      expect(
+        CustomThemeStore.builtins
+            .where((t) => t.id.startsWith('builtin_bg_'))
+            .length,
+        5,
+      );
+      expect(CustomThemeStore.builtinById('builtin_bg_tatami'), isNull);
+      expect(await CustomThemeStore.load('builtin_bg_tatami'), isNull);
+      expect(
+        CustomThemeStore.builtins.map((t) => t.name),
+        isNot(contains('和室')),
+      );
+      expect(
+        ChatBackgroundCache.bundledAssets,
+        isNot(contains('assets/chat_backgrounds/tatami.jpg')),
+      );
+    });
+
+    test('旧 tatami 默认 / 首页设置回落图书馆', () {
+      AppSettings.defaultBackgroundId = 'builtin_bg_tatami';
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
+      AppSettings.homeBackgroundId = 'builtin_bg_tatami';
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+    });
+
+    test('旧 tatami / 已删除背景绑定回落图书馆', () async {
+      await CustomThemeStore.setChatPart(
+        'chat-old-tatami',
+        backgroundId: 'builtin_bg_tatami',
+      );
+      final tatami = await CustomThemeStore.resolveForChat('chat-old-tatami');
+      expect(tatami.backgroundId, 'builtin_bg_library');
+
+      await CustomThemeStore.setChatPart(
+        'chat-missing-bg',
+        backgroundId: 'user_bg_deleted',
+      );
+      final missing = await CustomThemeStore.resolveForChat('chat-missing-bg');
+      expect(missing.backgroundId, 'builtin_bg_library');
+    });
+
+    test('上传背景写入磁盘并出现在 list，删除后清理文件', () async {
+      // 1x1 PNG：确认缩略图拿到的是可读的真实图片文件，而不只是 4 字节签名。
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk'
+        '+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      final theme = await CustomThemeStore.saveUploadedBackground(
+        bytes: bytes,
+        fileName: '海边.png',
+        id: 'user_bg_test',
+      );
+      expect(theme.id, 'user_bg_test');
+      expect(theme.name, '海边');
+      expect(theme.hasBackground, isTrue);
+      expect(theme.isBuiltIn, isFalse);
+      expect(
+        (await CustomThemeStore.list()).map((t) => t.id),
+        contains('user_bg_test'),
+      );
+      final stored = await CustomThemeStore.readAssetBytes(
+        theme.id,
+        theme.background,
+      );
+      expect(stored, bytes);
+
+      // 选择器缩略图专用的磁盘解析：文件存在、路径落在主题资源目录内。
+      final thumbFile = CustomThemeStore.backgroundImageFile(theme);
+      expect(thumbFile, isNotNull);
+      expect(thumbFile!.existsSync(), isTrue);
+      expect(thumbFile.path, endsWith('background.png'));
+      expect(await thumbFile.readAsBytes(), bytes);
+      expect(
+        CustomThemeStore.backgroundImageFile(
+          theme.copyWith(background: '../escape.png'),
+        ),
+        isNull,
+      );
+      expect(
+        CustomThemeStore.backgroundImageFile(CustomThemeStore.builtins.first),
+        isNull,
+      );
+
+      AppSettings.defaultBackgroundId = theme.id;
+      await CustomThemeStore.delete(theme.id);
+      expect(
+        (await CustomThemeStore.list()).map((t) => t.id),
+        isNot(contains('user_bg_test')),
+      );
+      expect(
+        await CustomThemeStore.readAssetBytes(theme.id, theme.background),
+        isNull,
+      );
+      expect(CustomThemeStore.backgroundImageFile(theme), isNull);
+    });
+
+    test('文件名缺失时上传背景叫「背景」', () async {
+      final theme = await CustomThemeStore.saveUploadedBackground(
+        bytes: Uint8List.fromList(<int>[1, 2, 3]),
+        fileName: '',
+        id: 'user_bg_noname',
+      );
+      expect(theme.name, '背景');
     });
   });
 

@@ -112,7 +112,7 @@ class LiteTavernApp extends StatelessWidget {
   }
 }
 
-/// App 启动后预热六个场景背景 JPEG，尽量让第一次进聊天的首帧已有像素。
+/// App 启动后预热五个场景背景 JPEG，尽量让第一次进聊天的首帧已有像素。
 class _ChatBackgroundWarmup extends StatefulWidget {
   const _ChatBackgroundWarmup({required this.child});
 

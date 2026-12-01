@@ -156,6 +156,13 @@ class HtmlBubbleRenderer extends ChangeNotifier {
   /// 当前设备无法把 WebView 纹理截进 RepaintBoundary 时为 true。
   bool get captureUnsupported => _captureUnsupported;
 
+  /// 某个气泡 key 是否已经有最终结果：出图 / 失败 / 截屏不可用。
+  ///
+  /// 列表揭示前的等待用：已有图就立刻放行；排队中继续透明；失败或设备
+  /// 不支持截屏时也不要永远挂着，交给调用方的可见兜底 / 超时。
+  bool isSettled(String key) =>
+      _captureUnsupported || cache.contains(key) || _failedKeys.contains(key);
+
   static String imageCacheKey({
     required String stableMessageId,
     required double width,

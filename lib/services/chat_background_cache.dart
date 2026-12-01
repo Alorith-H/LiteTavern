@@ -57,13 +57,12 @@ class ChatBackgroundCache {
   static const String defaultBundledAsset =
       'assets/chat_backgrounds/library.jpg';
 
-  /// 六个随 App 打包的场景 JPEG（与 [CustomThemeStore.builtins] 对齐）。
+  /// 五个随 App 打包的场景 JPEG（与 [CustomThemeStore.builtins] 对齐）。
   static const List<String> bundledAssets = <String>[
     defaultBundledAsset,
     'assets/chat_backgrounds/classroom.jpg',
     'assets/chat_backgrounds/cafe.jpg',
     'assets/chat_backgrounds/bedroom.jpg',
-    'assets/chat_backgrounds/tatami.jpg',
     'assets/chat_backgrounds/street.jpg',
   ];
 
@@ -180,7 +179,7 @@ class ChatBackgroundCache {
     return null;
   }
 
-  /// 解码六个场景 JPEG：[defaultBundledAsset]（图书馆）优先，其它五张随后。
+  /// 解码五个场景 JPEG：[defaultBundledAsset]（图书馆）优先，其它四张随后。
   ///
   /// 不依赖 BuildContext，也不经过 ImageCache，因此可以在 `main()` 里
   /// `ensureInitialized` 之后立刻开始。重复调用复用同一个 future。
@@ -257,7 +256,7 @@ class ChatBackgroundCache {
     return precacheImage(provider, context);
   }
 
-  /// App 启动时预热六个场景 JPEG，避免第一次进聊天晚一帧。
+  /// App 启动时预热五个场景 JPEG，避免第一次进聊天晚一帧。
   ///
   /// 先无 context 解码并 pin 住（第一帧可直接画像素），再顺手把
   /// ImageCache 也暖一遍，供普通 `Image` widget 直接命中。

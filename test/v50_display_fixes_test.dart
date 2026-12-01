@@ -378,6 +378,16 @@ void main() {
       HtmlBubbleRenderer.clearHeightCache();
       expect(HtmlBubbleRenderer.cachedHeight('h1'), isNull);
     });
+
+    test('isSettled：排队中为 false，出图后为 true', () async {
+      final renderer = HtmlBubbleRenderer(
+        cache: HtmlBubbleImageCache(maxEntries: 4),
+      );
+      expect(renderer.isSettled('pending'), isFalse);
+      renderer.cache.put('pending', await _makeImage(), height: 30);
+      expect(renderer.isSettled('pending'), isTrue);
+      renderer.dispose();
+    });
   });
 
   group('聊天背景首帧', () {
@@ -1115,6 +1125,35 @@ void main() {
       expect(shouldHideListForReload(revealed: false), isTrue);
     });
 
+    test('揭示条件：定位 / 主题 / 气泡图 / 底部缺一不可', () {
+      bool can({
+        bool located = true,
+        bool theme = true,
+        bool html = true,
+        bool follow = true,
+        bool bottom = true,
+      }) => canRevealMessageList(
+        initialLocated: located,
+        themeResolved: theme,
+        htmlSettled: html,
+        followBottom: follow,
+        atBottom: bottom,
+      );
+      expect(can(), isTrue);
+      expect(can(located: false), isFalse);
+      expect(can(theme: false), isFalse);
+      expect(can(html: false), isFalse);
+      expect(can(bottom: false), isFalse);
+      // 用户上次停在中间：不要求列表在底部。
+      expect(can(follow: false, bottom: false), isTrue);
+    });
+
+    test('键盘 inset 夹到非负，只用于列表 / 输入栏让位', () {
+      expect(keyboardBottomInset(320), 320);
+      expect(keyboardBottomInset(0), 0);
+      expect(keyboardBottomInset(-12), 0);
+    });
+
     test('消息列表比较：条数 / 时间戳 / 角色 / 正文 / 发言者', () {
       final a = [msg('你好', ts: 1), msg('我是用户', ts: 2, role: 'user')];
       expect(chatMessageListsDiffer(a, List.of(a)), isFalse);
@@ -1133,6 +1172,71 @@ void main() {
         ]),
         isTrue,
       );
+    });
+  });
+
+  group('T-154 布局与揭示源码约束', () {
+    File chatSource() => File('lib/screens/chat_screen.dart');
+    File pickerSource() => File('lib/screens/custom_themes_screen.dart');
+
+    test('键盘不缩 body，只给列表 / 输入栏 / 底部 scrim 让位', () {
+      final source = chatSource().readAsStringSync();
+      expect(source, contains('resizeToAvoidBottomInset: false'));
+      expect(
+        source,
+        contains(
+          'final keyboardInset = keyboardBottomInset(media.viewInsets.bottom);',
+        ),
+      );
+      expect(source, contains('composerReserve + keyboardInset'));
+      expect(
+        source,
+        contains('composerReserve: composerReserve + keyboardInset'),
+      );
+      expect(source, contains('bottom: keyboardInset,'));
+      expect(
+        source,
+        contains(
+          '_buildBottomScrim(scrimColor, composerReserve, keyboardInset)',
+        ),
+      );
+      // 背景仍是整窗 Positioned.fill + cover，没有被包进键盘 padding。
+      expect(source, contains('fit: BoxFit.cover'));
+      expect(source, contains('alignment: Alignment.center'));
+    });
+
+    test('有快照也不再无条件亮消息面：等主题 + 气泡图 + 底部', () {
+      final source = chatSource().readAsStringSync();
+      expect(
+        source,
+        contains(
+          '_listRevealed = !hideListOnOpen && !AppSettings.advancedRenderingEnabled;',
+        ),
+      );
+      expect(source, contains('_htmlRenderer.isSettled(key)'));
+      expect(source, contains('canRevealMessageList('));
+      expect(source, contains('_backgroundResolved'));
+      expect(source, contains('_revealTimedOut'));
+      expect(source, contains('..addListener(_onHtmlRendererChanged)'));
+    });
+
+    test('三处背景网格最后一格是上传背景，用户项可长按删除', () {
+      final source = pickerSource().readAsStringSync();
+      expect(
+        RegExp(r'_UploadBackgroundTile\(').allMatches(source).length,
+        greaterThanOrEqualTo(4),
+      );
+      expect(
+        RegExp(r'itemCount: scenes.length \+ 1').allMatches(source).length,
+        greaterThanOrEqualTo(3),
+      );
+      expect(source, contains("'上传背景'"));
+      expect(source, contains('onLongPress: theme.isBuiltIn'));
+      expect(source, contains('_confirmDeleteBackground'));
+      expect(source, contains('saveUploadedBackground'));
+      // 用户上传背景没有 bundledAsset，缩略图必须从主题资源目录读磁盘图。
+      expect(source, contains('CustomThemeStore.backgroundImageFile(theme)'));
+      expect(source, contains('Image.file('));
     });
   });
 

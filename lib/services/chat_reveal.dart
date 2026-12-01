@@ -60,6 +60,34 @@ bool shouldRestartInitialReveal({
   required bool contentChanged,
 }) => !revealed || contentChanged;
 
+/// 消息列表是否已经可以揭开（从透明变可见）。
+///
+/// 必须同时满足四件事，任何一件没完成都继续透明：
+/// - 初始收敛已锁定（[initialLocated]）；
+/// - 主题 / 背景已解析（[themeResolved]），否则第二 / 第一次进入会先用
+///   默认浅色 Flutter 壳画一帧亮气泡；
+/// - 需要图片的 HTML 气泡已经出图或已失败（[htmlSettled]），避免先画
+///   Flutter 占位再换成主题图；
+/// - 用户本来在底部（[followBottom]）时，列表已经真的在 maxScrollExtent
+///   （[atBottom]），保证最后一条（例如「继续」）在键盘弹起前的同一屏。
+bool canRevealMessageList({
+  required bool initialLocated,
+  required bool themeResolved,
+  required bool htmlSettled,
+  required bool followBottom,
+  required bool atBottom,
+}) {
+  if (!initialLocated || !themeResolved || !htmlSettled) return false;
+  if (followBottom && !atBottom) return false;
+  return true;
+}
+
+/// 键盘占用的底部高度：只用于给列表 / 输入栏让位，背景层保持整窗。
+///
+/// 输入法 inset 可能为负（测试 / 异常平台值），这里夹到 0。
+double keyboardBottomInset(double viewInsetsBottom) =>
+    viewInsetsBottom > 0 ? viewInsetsBottom : 0;
+
 /// 两份消息列表在「显示身份」上是否不同。
 ///
 /// ChatMessage 没有实现 `==`，这里只比较会影响气泡内容 / 定位的字段：

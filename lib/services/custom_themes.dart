@@ -525,7 +525,7 @@ body.lt-chat-bg {
 }
 ''',
     ),
-    // 六个只读场景预设：共用半透明场景气泡（无 JS），背景 JPEG 随 App 打包。
+    // 五个只读场景预设：共用半透明场景气泡（无 JS），背景 JPEG 随 App 打包。
     // 背景不进用户主题目录；复制成用户主题时再把 JPEG 和这段 CSS 一起带走。
     CustomTheme(
       id: 'builtin_bg_library',
@@ -558,14 +558,6 @@ body.lt-chat-bg {
       customCss: sceneBubbleCss,
       background: 'background.jpg',
       bundledAsset: 'assets/chat_backgrounds/bedroom.jpg',
-    ),
-    CustomTheme(
-      id: 'builtin_bg_tatami',
-      name: '和室',
-      builtIn: true,
-      customCss: sceneBubbleCss,
-      background: 'background.jpg',
-      bundledAsset: 'assets/chat_backgrounds/tatami.jpg',
     ),
     CustomTheme(
       id: 'builtin_bg_street',
@@ -739,6 +731,40 @@ body.lt-chat-bg {
     await _fileFor(theme.id).writeAsString(jsonEncode(theme.toJson()));
   }
 
+  /// 相册「上传背景」：把图片字节写进用户主题目录，返回可立即选中的主题。
+  ///
+  /// id 稳定为 `user_bg_<timestamp>`（可显式传入便于测试）；读取名优先用
+  /// 文件名，去掉扩展名后为空则用「背景」。自定义 CSS 留空，只当背景图用。
+  static Future<CustomTheme> saveUploadedBackground({
+    required Uint8List bytes,
+    String? fileName,
+    String? id,
+  }) async {
+    if (bytes.isEmpty) {
+      throw const FormatException('背景图为空');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final rawId = (id ?? '').trim();
+    final themeId = rawId.isEmpty ? 'user_bg_$now' : rawId;
+    if (isBuiltInId(themeId)) {
+      throw StateError('不能覆盖内置预设');
+    }
+    final rawName = (fileName ?? '')
+        .replaceAll('\\', '/')
+        .split('/')
+        .last
+        .trim();
+    final dot = rawName.lastIndexOf('.');
+    final base = (dot > 0 ? rawName.substring(0, dot) : rawName).trim();
+    final theme = CustomTheme(
+      id: themeId,
+      name: base.isEmpty ? '背景' : base,
+      background: 'background.png',
+    );
+    await save(theme, backgroundBytes: bytes);
+    return (await load(themeId)) ?? theme;
+  }
+
   /// 把主题包里的资源写成主题资源目录；重复导入时整体替换旧资源。
   static Future<void> _replaceAssets(
     String id,
@@ -855,6 +881,18 @@ body.lt-chat-bg {
       }
     }
     if (changed) await _writeBindings(map);
+  }
+
+  /// 主题背景图在磁盘上的文件：内置预设、缺背景、路径不安全或文件不存在
+  /// 都返回 null。只用于预览；聊天 / 首页背景仍走 [loadAssetDataUris] 的
+  /// `data:` URI 路径，避免两套加载逻辑分叉。
+  static File? backgroundImageFile(CustomTheme theme) {
+    if (theme.isBuiltIn || isBuiltInId(theme.id)) return null;
+    final raw = (theme.background ?? '').trim();
+    if (raw.isEmpty) return null;
+    final file = _resolveWithin(_assetDirFor(theme.id), raw);
+    if (file == null || !file.existsSync()) return null;
+    return file;
   }
 
   /// 读取一个主题资源文件；路径不合法 / 文件不存在返回 null。
@@ -1106,20 +1144,33 @@ body.lt-chat-bg {
   }
 
   /// 有效四件套：聊天覆盖优先，否则 App 默认。显式「不用主题」返回空套。
+  ///
+  /// 背景件指向已删除 / 不存在的主题（含已移除的 `builtin_bg_tatami`）时
+  /// 回落到默认图书馆，避免旧绑定留下空白背景。
   static Future<AppearanceParts> resolveForChat(String chatId) async {
     final override = await partsOverrideForChat(chatId);
+    final AppearanceParts parts;
     if (override != null) {
       // 空套 = 显式不用主题；非空 = 用户自选（缺的件再补 App 默认）。
       if (override.isEmpty) return const AppearanceParts();
       final defaults = appDefaultParts();
-      return AppearanceParts(
+      parts = AppearanceParts(
         backgroundId: override.backgroundId ?? defaults.backgroundId,
         bubblesId: override.bubblesId ?? defaults.bubblesId,
         chromeId: override.chromeId ?? defaults.chromeId,
         richTextId: override.richTextId ?? defaults.richTextId,
       );
+    } else {
+      parts = appDefaultParts();
     }
-    return appDefaultParts();
+    final backgroundId = parts.backgroundId;
+    if (backgroundId == null ||
+        backgroundId.trim().isEmpty ||
+        isNoThemeId(backgroundId)) {
+      return parts;
+    }
+    if (await load(backgroundId) != null) return parts;
+    return parts.copyWith(backgroundId: defaultChatThemeId);
   }
 
   static Future<CustomTheme?> _loadPart(String? id) async {

@@ -6,16 +6,17 @@ import 'package:litetavern/models/character_card.dart';
 import 'package:litetavern/models/chat_message.dart';
 import 'package:litetavern/screens/chat_screen.dart';
 import 'package:litetavern/services/chat_background_cache.dart';
+import 'package:litetavern/services/chat_reveal.dart';
 import 'package:litetavern/services/chat_visit_cache.dart';
 import 'package:litetavern/services/storage.dart';
 import 'package:litetavern/widgets/common.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 进入聊天第一帧的闪烁回归：标题、头像、消息快照 / 背景都不该等 _load。
-// 第二次进入现在用 ChatVisitCache 的布局 + ScrollController.initialScrollOffset
-// 让非空快照第一帧就可见地落在底部，不再先藏起来等收敛。
+/// 进入聊天第一帧的闪烁回归：背景 / 顶栏 / 输入栏立即出现，但消息面要等
+/// 主题、HTML 气泡图和底部定位都就绪后才揭开，避免第二次进入先闪浅色
+/// Flutter 壳再跳到最后一条。
 // ChatScreen 在 flutter_tester 里 pump 会卡住 isolate（与 JPEG 解码无关），
-// 下列用例先 skip，首帧改由模拟器录屏验证。
+// 下列 widget 用例先 skip，首帧改由模拟器录屏验证；揭示门禁用纯函数覆盖。
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -138,4 +139,52 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   }, skip: true);
+
+  group('消息面揭示门禁', () {
+    test('主题或气泡图没就绪时保持透明', () {
+      expect(
+        canRevealMessageList(
+          initialLocated: true,
+          themeResolved: false,
+          htmlSettled: true,
+          followBottom: true,
+          atBottom: true,
+        ),
+        isFalse,
+      );
+      expect(
+        canRevealMessageList(
+          initialLocated: true,
+          themeResolved: true,
+          htmlSettled: false,
+          followBottom: true,
+          atBottom: true,
+        ),
+        isFalse,
+      );
+    });
+
+    test('在底部时最后一条必须已经进入视口', () {
+      expect(
+        canRevealMessageList(
+          initialLocated: true,
+          themeResolved: true,
+          htmlSettled: true,
+          followBottom: true,
+          atBottom: false,
+        ),
+        isFalse,
+      );
+      expect(
+        canRevealMessageList(
+          initialLocated: true,
+          themeResolved: true,
+          htmlSettled: true,
+          followBottom: true,
+          atBottom: true,
+        ),
+        isTrue,
+      );
+    });
+  });
 }
