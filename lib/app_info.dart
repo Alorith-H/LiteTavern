@@ -5,9 +5,9 @@ import 'package:flutter/services.dart';
 ///
 /// 与 `pubspec.yaml` 的 `version:` 保持一致；test/version_test.dart 会校验，
 /// 发版时两处一起改即可。
-const String kAppVersion = '0.50.0';
+const String kAppVersion = '0.51.0';
 
-/// 安装包里的实际版号：Android 读 `versionName`（dev 包是 `0.50.0.8` 这类
+/// 安装包里的实际版号：Android 读 `versionName`（dev 包是 `0.51.0.1` 这类
 /// 四段号），其它平台 / 测试环境读不到时回落到 [kAppVersion]。
 String _installedVersion = kAppVersion;
 

@@ -17,6 +17,17 @@ class WhatsNewEntry {
 /// 最近几次更新的说明。只保留用户能感知的变化，不写内部实现。
 const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
+    version: '0.51.0',
+    title: '熟悉的界面回来了',
+    bullets: <String>[
+      '首页和对话恢复成原来的列表和气泡，不是纸卡。默认还是紫色。',
+      '发送框是悬浮的圆角长条，发送键在长条里面。',
+      '富文本、高级前端渲染、气泡内 JS 和主题脚本默认都开着。新手引导里可以关掉，关掉会失去大部分视觉效果。',
+      '首页可以单独选壁纸，默认是教室；聊天默认背景还是图书馆。也可以自己上传，长按删除。',
+      '安装包按手机架构分成三个，官网会自动判断，也可以手动选。',
+    ],
+  ),
+  WhatsNewEntry(
     version: '0.49.0',
     title: '语音、记忆、搜索和图片',
     bullets: <String>[
@@ -64,9 +75,7 @@ const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
     version: '0.45.1',
     title: '长按菜单精简',
-    bullets: <String>[
-      '长按角色卡只显示「编辑角色」和「删除角色」两个按钮，不再显示角色名与分组标题。',
-    ],
+    bullets: <String>['长按角色卡只显示「编辑角色」和「删除角色」两个按钮，不再显示角色名与分组标题。'],
   ),
   WhatsNewEntry(
     version: '0.45.0',
@@ -82,17 +91,12 @@ const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
     version: '0.44.2',
     title: '小幅更新',
-    bullets: <String>[
-      '修复若干界面细节，部分文案改为更简洁的表述。',
-    ],
+    bullets: <String>['修复若干界面细节，部分文案改为更简洁的表述。'],
   ),
   WhatsNewEntry(
     version: '0.44.1',
     title: '界面细节调整',
-    bullets: <String>[
-      '新手引导最后一页重新排版，要点分组显示。',
-      '导入角色卡弹窗改为四个入口平铺。',
-    ],
+    bullets: <String>['新手引导最后一页重新排版，要点分组显示。', '导入角色卡弹窗改为四个入口平铺。'],
   ),
   WhatsNewEntry(
     version: '0.44.0',
@@ -103,7 +107,8 @@ const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
       '下载对话框显示当前来源与速度。',
       '设置 → 帮助与关于 → 更新下载源 可调整策略。',
     ],
-  ),  WhatsNewEntry(
+  ),
+  WhatsNewEntry(
     version: '0.43.1',
     title: '关于页和官网都换了样子',
     bullets: <String>[
@@ -111,7 +116,8 @@ const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
       '官网重新做了一版，手机上看着更舒服。',
       '市场、备份这些地方的说明文字又顺了一遍。',
     ],
-  ),  WhatsNewEntry(
+  ),
+  WhatsNewEntry(
     version: '0.43.0',
     title: '这一版更顺手了',
     bullets: <String>[

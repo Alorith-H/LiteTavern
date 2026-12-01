@@ -13,9 +13,16 @@ void main() {
     await AppSettings.init();
   });
 
-  test('当前版本 0.50.0 不登记已撤回的界面改动说明', () {
-    expect(kAppVersion, '0.50.0');
-    expect(whatsNewFor(kAppVersion), isNull);
+  test('当前版本 0.51.0 登记了恢复原界面的说明', () {
+    expect(kAppVersion, '0.51.0');
+    final entry = whatsNewFor(kAppVersion);
+    expect(entry, isNotNull);
+    expect(entry!.version, '0.51.0');
+    expect(whatsNewFor('0.51.0'), entry);
+    expect(entry.title, isNotEmpty);
+    expect(entry.bullets, isNotEmpty);
+    expect(entry.bullets.length, lessThanOrEqualTo(5));
+    expect(whatsNewFor('0.50.0'), isNull);
   });
 
   test('0.49.0 及更早版本仍有登记说明', () {
@@ -31,11 +38,16 @@ void main() {
     expect(whatsNewFor('0.0.0-test'), isNull);
   });
 
-  test('当前版本没有登记说明时不弹更新提示', () async {
+  test('当前版本未看过时提示更新，标记已读后不再提示', () async {
     expect(AppSettings.lastSeenVersion, isNull);
+    final entry = pendingWhatsNew();
+    expect(entry, isNotNull);
+    expect(entry!.version, '0.51.0');
+    await markWhatsNewSeen('0.51.0');
     expect(pendingWhatsNew(), isNull);
-    await markWhatsNewSeen('0.49.0');
-    expect(pendingWhatsNew(), isNull);
+    await markWhatsNewSeen('');
+    expect(AppSettings.lastSeenVersion, isNull);
+    expect(pendingWhatsNew()?.version, '0.51.0');
   });
 
   test('lastSeenVersion 可以清空', () async {
@@ -43,15 +55,18 @@ void main() {
     expect(AppSettings.lastSeenVersion, '0.42.0');
     await markWhatsNewSeen('');
     expect(AppSettings.lastSeenVersion, isNull);
-    // 当前 0.50.0 没有登记说明，清空后也不提示。
-    expect(pendingWhatsNew(), isNull);
+    // 清空后当前版本（0.51.0）的说明会再次提示。
+    expect(pendingWhatsNew()?.version, '0.51.0');
   });
 
   testWidgets('弹窗显示标题与要点，点「知道了」记为已读', (tester) async {
     final entry = whatsNewFor('0.49.0')!;
     await tester.pumpWidget(
       MaterialApp(
-        theme: ThemeData(useMaterial3: true, colorSchemeSeed: const Color(0xFF9C4632)),
+        theme: ThemeData(
+          useMaterial3: true,
+          colorSchemeSeed: const Color(0xFF9C4632),
+        ),
         home: Builder(
           builder: (ctx) => Scaffold(
             body: Center(

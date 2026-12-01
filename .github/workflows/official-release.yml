@@ -1,0 +1,212 @@
+# Official Latest release.
+#
+# Fires only on push to the `main` branch (and a guarded workflow_dispatch
+# on main, for a no-op-safe rerun). It never runs on `dev` or feature
+# branches. It never edits, un-latests, or retags an already-published
+# release (including v0.47.0 and v0.50.0). If the 3-part tag already has
+# a GitHub Release, the job exits successfully without rebuilding.
+#
+# Signing uses GitHub Actions secrets by name only. This repo has no documented
+# CI signing path and must not receive key.properties or keystore bytes in the
+# workflow file. Configure these repository secrets before the first run:
+#   ANDROID_KEYSTORE_BASE64  — base64 of the release keystore
+#   ANDROID_STORE_PASSWORD
+#   ANDROID_KEY_ALIAS
+#   ANDROID_KEY_PASSWORD
+# GITHUB_TOKEN (automatic) is used only to create the official release.
+
+name: Official release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch tags
+        run: git fetch --tags --force origin || true
+
+      - name: Read 3-part version from pubspec
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(awk '/^version:/{print $2; exit}' pubspec.yaml)"
+          if [[ -z "$raw" ]]; then
+            echo "Could not read version from pubspec.yaml" >&2
+            exit 1
+          fi
+          name="${raw%%+*}"
+          code="${raw##*+}"
+          if [[ ! "$code" =~ ^[0-9]+$ ]]; then
+            echo "pubspec build number is missing or not an integer: $raw" >&2
+            exit 1
+          fi
+          if [[ ! "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Official releases must use a 3-part version (x.y.z). Got: $name" >&2
+            exit 1
+          fi
+          {
+            echo "version=${name}"
+            echo "tag=v${name}"
+            echo "version_code=${code}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Official version: v${name} (versionCode ${code})"
+
+      - name: Guard existing tags and already-published releases
+        id: guard
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.ver.outputs.tag }}"
+          version="${{ steps.ver.outputs.version }}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release ${tag} already exists; exiting successfully without rebuilding or retagging."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git show-ref --tags --verify --quiet "refs/tags/${tag}"; then
+            echo "Tag ${tag} already exists but has no GitHub Release; refusing to move, retag, or reuse it." >&2
+            exit 1
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Flutter
+        if: steps.guard.outputs.skip != 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: "3.47.6"
+          cache: true
+
+      - name: Write signing files from secrets
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          if [[ -z "${ANDROID_KEYSTORE_BASE64}" || -z "${ANDROID_STORE_PASSWORD}" || -z "${ANDROID_KEY_ALIAS}" || -z "${ANDROID_KEY_PASSWORD}" ]]; then
+            echo "Missing Android signing secrets. Set ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD on this repository." >&2
+            exit 1
+          fi
+          mkdir -p android/app
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > android/app/litetavern-release.keystore
+          umask 077
+          {
+            printf 'storePassword=%s\n' "${ANDROID_STORE_PASSWORD}"
+            printf 'keyPassword=%s\n' "${ANDROID_KEY_PASSWORD}"
+            printf 'keyAlias=%s\n' "${ANDROID_KEY_ALIAS}"
+            printf 'storeFile=app/litetavern-release.keystore\n'
+          } > android/key.properties
+
+      - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
+        run: flutter pub get
+
+      - name: Build signed per-ABI release APKs
+        if: steps.guard.outputs.skip != 'true'
+        run: >
+          flutter build apk --release --split-per-abi
+          --build-name=${{ steps.ver.outputs.version }}
+          --build-number=${{ steps.ver.outputs.version_code }}
+
+      - name: Stage per-ABI APKs
+        if: steps.guard.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="build/app/outputs/flutter-apk"
+          mkdir -p dist-official
+          # Flutter writes app-<abi>-release.apk; we publish a stable,
+          # parseable name. Do not upload a fat APK. Flutter already adds
+          # 1000 * ABI_VERSION to versionCode — leave that offset alone.
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="$out/app-${abi}-release.apk"
+            if [[ ! -f "$src" ]]; then
+              echo "APK not found at $src" >&2
+              exit 1
+            fi
+            cp "$src" "dist-official/LiteTavern-${{ steps.ver.outputs.version }}-${abi}.apk"
+          done
+
+      - name: Upload APK artifacts
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LiteTavern-${{ steps.ver.outputs.version }}
+          path: dist-official/LiteTavern-${{ steps.ver.outputs.version }}-*.apk
+          if-no-files-found: error
+
+      - name: Create official Latest release
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ steps.ver.outputs.tag }}"
+          version="${{ steps.ver.outputs.version }}"
+          # Re-check immediately before create so a retry cannot move or
+          # rewrite an already-published release.
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release ${tag} appeared before create; exiting successfully without changes."
+            exit 0
+          fi
+          if git show-ref --tags --verify --quiet "refs/tags/${tag}"; then
+            echo "Tag ${tag} appeared before create; refusing to move or retag it." >&2
+            exit 1
+          fi
+          notes=$(printf '%s\n' \
+            "## v${version}" \
+            "" \
+            "首页和对话恢复为 v0.47.0 的列表与气泡界面，不再使用卡片式布局。默认主题色仍是紫色。v0.48 / v0.49 的备份、回收站、语音输入、长期记忆、联网搜索和相册发图都还在。" \
+            "" \
+            "- 发送框改为悬浮的圆角长条，发送键在长条里面，左右各留 32dp。" \
+            "- 富文本、高级前端渲染、气泡内 JS、主题脚本在未设置时默认开启。新手引导共 7 步，第 6 步可以选首页壁纸（默认教室），也可以关掉上述视觉效果（会失去沉浸感和大部分视觉效果）。聊天默认背景仍是图书馆。关掉高级渲染时，界面仍是原来的不透明 v0.47 样子。" \
+            "- 可以从相册上传聊天 / 首页壁纸，长按自己上传的图可删除。内置五个场景：图书馆、教室、咖啡馆、卧室、雨夜街道。" \
+            "- 打开对话时背景与气泡更稳，不再先闪白或铺错场景；带照片时顶栏和输入栏的磨砂更省，键盘弹出时背景不再被裁切。" \
+            "" \
+            "本版本按 CPU 架构分成三个安装包，请下载与手机匹配的那个（官网会自动判断，也可手动选择）：" \
+            "- LiteTavern-${version}-arm64-v8a.apk：64 位 ARM（绝大多数手机）" \
+            "- LiteTavern-${version}-armeabi-v7a.apk：32 位 ARM" \
+            "- LiteTavern-${version}-x86_64.apk：64 位 x86（模拟器等）" \
+            "" \
+            "不同架构的 versionCode 由 Flutter 自动错开。如果某个旧版本只有合并包，应用和官网仍会回退下载那个。")
+          # --latest=true, not --prerelease: this is the official Latest.
+          # GitHub will move the Latest pointer from the previous formal
+          # release (currently v0.47.0). That is intended. Existing assets
+          # on older releases are left untouched.
+          gh release create "$tag" \
+            --latest=true \
+            --title "LiteTavern v${version}" \
+            --notes "$notes" \
+            "dist-official/LiteTavern-${version}-arm64-v8a.apk" \
+            "dist-official/LiteTavern-${version}-armeabi-v7a.apk" \
+            "dist-official/LiteTavern-${version}-x86_64.apk"
