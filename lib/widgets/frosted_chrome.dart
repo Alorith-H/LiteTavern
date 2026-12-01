@@ -14,9 +14,8 @@ import 'package:flutter/material.dart';
 /// 不必每帧重新模糊。没有照片 / 首帧还没有模糊副本时才回落到 sigma 32 的
 /// 实时 [ui.ImageFilter.blur]。
 ///
-/// 实时滤镜保持 sigma 32；不再用 scale 0.25 的 compose 显式降采样——那在
-/// Impeller 上会把气泡文字画成 1/4 大小的残影，落到状态栏 / 带上沿。
-/// 降采样常量仅为历史测试保留，不参与实时滤镜。
+/// 实时滤镜保持 sigma 32，不对整条带做显式降采样：在 Impeller 上那会把
+/// 气泡文字画成残影，落到状态栏 / 带上沿。
 /// 填充、sigma、tileMode 与描边都放在这里，避免漂移。
 /// 不引入任何第三方玻璃 / liquid-glass 库。
 abstract final class FrostedChromeMaterial {
@@ -25,19 +24,12 @@ abstract final class FrostedChromeMaterial {
   /// 背景模糊半径：24–40 区间内取 32，足够打散底下的气泡文字。
   static const double blurSigma = 32;
 
-  /// 历史降采样比例：保留给测试断言，不再参与实时滤镜。
-  static const double blurDownsample = 0.25;
-
-  /// 历史降采样 sigma：8，保留给测试断言，不再参与实时滤镜。
-  static const double backdropBlurSigma = blurSigma * blurDownsample;
-
   /// 模糊边缘采样方式。先用 Flutter 默认的 clamp；若带边缘出现硬边，
   /// 后续可只改这里为 [ui.TileMode.decal]，不影响其他材质参数。
   static const ui.TileMode backdropTileMode = ui.TileMode.clamp;
 
   /// 顶栏带和输入栏带共用的模糊滤镜：直接 sigma 32 模糊。
-  /// 不用 [ui.ImageFilter.matrix] / [ui.ImageFilter.compose]：显式的 0.25 缩放
-  /// 曾让 1/4 大小的文字残影出现在状态栏 / 带上沿。
+  /// 不做显式缩放 / 组合滤镜，避免把气泡文字画成残影。
   static final ui.ImageFilter _backdropFilter = _buildBackdropFilter();
 
   static ui.ImageFilter get backdropFilter => _backdropFilter;
@@ -276,13 +268,23 @@ class FrostedChromeBand extends StatelessWidget {
   final Size? screenSize;
 
   /// 带在整窗坐标系里的顶边：底部带要把 keyboardInset 算进去。
-  double _bandTopFor(Size screen) {
-    final topEdge = top;
-    if (topEdge != null) return topEdge;
-    final bottomEdge = bottom;
-    if (bottomEdge != null) return screen.height - bottomEdge - height;
+  ///
+  /// [screen] 必须始终是未被键盘缩小的整窗尺寸；[bottom] 只移动裁剪窗口，
+  /// 不改变壁纸的取景。测试直接用它验证键盘不重裁壁纸。
+  @visibleForTesting
+  static double bandTopFor({
+    required Size screen,
+    required double height,
+    double? top,
+    double? bottom,
+  }) {
+    if (top != null) return top;
+    if (bottom != null) return screen.height - bottom - height;
     return 0;
   }
+
+  double _bandTopFor(Size screen) =>
+      bandTopFor(screen: screen, height: height, top: top, bottom: bottom);
 
   /// 整窗壁纸窗口：全屏 RawImage 平移到带的坐标系，再由外层 ClipRect 裁切。
   Widget _buildSceneWindow(Size screen) {

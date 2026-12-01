@@ -590,12 +590,6 @@ void main() {
   group('磨砂 chrome 材质', () {
     test('sigma 固定；场景玻璃是深色半透明，不是实心白/黑卡片', () {
       expect(FrostedChromeMaterial.blurSigma, 32);
-      expect(FrostedChromeMaterial.blurDownsample, 0.25);
-      expect(FrostedChromeMaterial.backdropBlurSigma, 8);
-      expect(
-        FrostedChromeMaterial.backdropBlurSigma,
-        FrostedChromeMaterial.blurSigma * FrostedChromeMaterial.blurDownsample,
-      );
       expect(FrostedChromeMaterial.backdropTileMode, ui.TileMode.clamp);
       expect(FrostedChromeMaterial.sceneFill.a, greaterThanOrEqualTo(0.45));
       expect(FrostedChromeMaterial.sceneFill.a, lessThan(0.72));
@@ -680,7 +674,7 @@ void main() {
       expect(decoration.borderRadius, BorderRadius.circular(22));
     });
 
-    testWidgets('模糊带只有一个共享的降采样 BackdropFilter，并用 dstIn 渐隐外缘', (tester) async {
+    testWidgets('没有预模糊壁纸时磨砂带回落实时 BackdropFilter，并用 dstIn 渐隐外缘', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Stack(
