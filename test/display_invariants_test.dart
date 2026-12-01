@@ -46,6 +46,7 @@ void main() {
     await AppSettings.init();
     tmp = Directory.systemTemp.createTempSync('litetavern_display_invariants_');
     Storage.initForTest(tmp);
+    CustomThemeStore.resetBindingsCacheForTest();
     ChatBackgroundCache.instance.clear();
     HtmlBubbleRenderer.clearHeightCache();
   });
@@ -53,6 +54,7 @@ void main() {
   tearDown(() {
     ChatBackgroundCache.instance.clear();
     HtmlBubbleImageCache.instance.clear();
+    CustomThemeStore.resetBindingsCacheForTest();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -378,6 +380,32 @@ void main() {
         );
       });
     }
+
+    test('hydrate 后首帧立即跟随当前绑定（教室），仍走 300ms 不透明滑入', () async {
+      await CustomThemeStore.hydrateBindings();
+      await CustomThemeStore.bindChat('card-bound', 'builtin_bg_classroom');
+      final initial = ChatBackgroundCache.instance.initialFor('card-bound');
+      expect(initial.active, isTrue);
+      expect(
+        (initial.provider! as AssetImage).assetName,
+        'assets/chat_backgrounds/classroom.jpg',
+      );
+      expect(
+        chatRouteNeedsOpaqueBackground(
+          convId: 'card-bound',
+          advancedRenderingEnabled: true,
+        ),
+        isTrue,
+      );
+      expect(
+        buildChatRoute<void>(
+          builder: (_) => const SizedBox.shrink(),
+          convId: 'card-bound',
+          advancedRenderingEnabled: true,
+        ),
+        isA<PageRouteBuilder<void>>(),
+      );
+    });
 
     test('路由源码：只做 Offset(1, 0) 滑动，不做淡入淡出', () {
       final source = File('lib/screens/chat_page_route.dart')

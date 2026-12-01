@@ -993,7 +993,59 @@ body.lt-chat-bg {
 
   // ------------------------------------------------------- 每聊天绑定 --
 
+  /// 绑定表的内存快照。null = 还没从磁盘读过（首帧保持旧版「上次背景」语义）。
+  static Map<String, AppearanceParts>? _bindingsCache;
+
+  static Future<void>? _bindingsHydrating;
+
+  /// 绑定表是否已经 hydrate：首帧背景据此决定走当前默认 / 绑定还是旧缓存。
+  static bool get bindingsHydrated => _bindingsCache != null;
+
+  /// 同步读取一段聊天的绑定覆盖；未 hydrate / 未绑定都返回 null。
+  ///
+  /// 显式「不用主题」存的是空 [AppearanceParts]，与「没有覆盖」的 null
+  /// 不同，调用方据此区分。
+  static AppearanceParts? partsOverrideForChatSync(String chatId) {
+    final key = chatId.trim();
+    if (key.isEmpty) return null;
+    return _bindingsCache?[key];
+  }
+
+  /// 启动时把绑定表读进内存；之后 [partsOverrideForChatSync] 不再碰磁盘。
+  static Future<void> hydrateBindings() async {
+    final running = _bindingsHydrating;
+    if (running != null) {
+      await running;
+      return;
+    }
+    final future = _readBindingsFromDisk();
+    _bindingsHydrating = future;
+    try {
+      final map = await future;
+      _bindingsCache = map;
+    } finally {
+      if (identical(_bindingsHydrating, future)) _bindingsHydrating = null;
+    }
+  }
+
+  /// 测试用：清掉内存绑定表，隔离不同用例的磁盘目录。
+  @visibleForTesting
+  static void resetBindingsCacheForTest() {
+    _bindingsCache = null;
+    _bindingsHydrating = null;
+  }
+
   static Future<Map<String, AppearanceParts>> _readBindings() async {
+    final cached = _bindingsCache;
+    if (cached != null) return Map<String, AppearanceParts>.of(cached);
+    await hydrateBindings();
+    final loaded = _bindingsCache;
+    return loaded == null
+        ? <String, AppearanceParts>{}
+        : Map<String, AppearanceParts>.of(loaded);
+  }
+
+  static Future<Map<String, AppearanceParts>> _readBindingsFromDisk() async {
     if (!await _bindings.exists()) return <String, AppearanceParts>{};
     try {
       final raw = jsonDecode(await _bindings.readAsString());
@@ -1029,6 +1081,8 @@ body.lt-chat-bg {
   }
 
   static Future<void> _writeBindings(Map<String, AppearanceParts> map) async {
+    // 先更新内存快照：同步 peek 必须立刻看到刚写入的绑定。
+    _bindingsCache = Map<String, AppearanceParts>.of(map);
     await _ensureRoot();
     final encoded = {for (final e in map.entries) e.key: e.value.toJson()};
     await _bindings.writeAsString(jsonEncode(encoded));

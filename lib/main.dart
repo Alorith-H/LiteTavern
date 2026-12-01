@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -9,6 +10,8 @@ import 'screens/onboarding_screen.dart';
 import 'services/app_log.dart';
 import 'services/chat_background_cache.dart';
 import 'services/chat_visit_cache.dart';
+import 'services/custom_themes.dart';
+import 'services/html_bubble_renderer.dart';
 import 'services/storage.dart';
 
 // ---------------------------------------------------------- 设计令牌 --
@@ -52,6 +55,16 @@ Future<void> main() async {
   _installErrorHandlers();
   await Storage.init();
   await AppSettings.init();
+  // 绑定表先进内存：重进聊天第一帧才能立刻按当前默认 / 绑定选背景。
+  await CustomThemeStore.hydrateBindings();
+  // HTML 气泡截图磁盘缓存：有 manifest 就在启动时恢复索引与高度。
+  try {
+    await HtmlBubbleImageCache.instance.attachDisk(
+      Directory('${Storage.docsDir.path}/html_bubble_cache'),
+    );
+  } catch (e) {
+    AppLog.record('HTML 气泡磁盘缓存初始化失败：$e');
+  }
   // 读回上次离开时的消息快照 / 布局：进程被杀后重开也能第一帧落在底部。
   await ChatVisitCache.instance.hydrate();
   await AppInfo.loadInstalledVersion();

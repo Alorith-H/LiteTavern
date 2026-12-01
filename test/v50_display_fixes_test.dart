@@ -29,6 +29,7 @@ void main() {
     await AppSettings.init();
     tmp = Directory.systemTemp.createTempSync('litetavern_v50_display_');
     Storage.initForTest(tmp);
+    CustomThemeStore.resetBindingsCacheForTest();
     ChatBackgroundCache.instance.clear();
     ChatVisitCache.instance.clear();
     HtmlBubbleRenderer.clearHeightCache();
@@ -37,6 +38,7 @@ void main() {
   tearDown(() {
     ChatVisitCache.instance.clear();
     HtmlBubbleImageCache.instance.clear();
+    CustomThemeStore.resetBindingsCacheForTest();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
@@ -347,6 +349,19 @@ void main() {
       expect(key(), key());
     });
 
+    test('stableHash 跨调用稳定；同一 CSS 的 key 是摘要，不是 Object.hashCode', () {
+      final first = HtmlBubbleRenderer.stableHash('.a');
+      expect(first, HtmlBubbleRenderer.stableHash('.a'));
+      expect(first, isNot(HtmlBubbleRenderer.stableHash('.b')));
+      expect(first, matches(RegExp(r'^[0-9a-f]{16}$')));
+
+      final css = String.fromCharCodes('.a'.codeUnits);
+      final a = key(css: css);
+      final b = key(css: String.fromCharCodes('.a'.codeUnits));
+      expect(a, b);
+      expect(a, contains(first));
+    });
+
     test('LRU 淘汰最久未用的一张并 dispose，命中会刷新顺序', () async {
       final cache = HtmlBubbleImageCache(maxEntries: 2);
       final first = await _makeImage();
@@ -415,6 +430,127 @@ void main() {
       expect(renderer.isSettled('a'), isTrue);
       expect(renderer.isSettled('b'), isFalse);
       renderer.dispose();
+    });
+
+    test('磁盘：write-through，新实例 hydrate 恢复图片和高度；内存淘汰不删盘', () async {
+      final dir = Directory('${tmp.path}/html_disk_roundtrip')
+        ..createSync(recursive: true);
+      final writer = HtmlBubbleImageCache(maxEntries: 1);
+      await writer.attachDisk(dir);
+      writer.put(
+        'disk-a',
+        await _makeImage(width: 8, height: 8),
+        height: 42,
+        convId: 'chat-disk',
+      );
+      await writer.flushDisk();
+      expect(writer.hasDisk('disk-a'), isTrue);
+
+      // 内存上限 1：塞入第二张会淘汰 disk-a，但磁盘副本必须还在。
+      writer.put('disk-b', await _makeImage(), height: 10);
+      expect(writer.contains('disk-a'), isFalse);
+      expect(writer.hasDisk('disk-a'), isTrue);
+      writer.detachDisk();
+      writer.clear();
+
+      final reader = HtmlBubbleImageCache(maxEntries: 2);
+      await reader.attachDisk(dir);
+      expect(reader.hasDisk('disk-a'), isTrue);
+      expect(await reader.hydrate('disk-a'), isTrue);
+      expect(reader.contains('disk-a'), isTrue);
+      expect(reader.get('disk-a')!.height, 42);
+      expect(reader.get('disk-a')!.image.width, 8);
+      expect(HtmlBubbleRenderer.cachedHeight('disk-a'), 42);
+      reader.clear();
+      reader.detachDisk();
+    });
+
+    test('磁盘：损坏文件当 miss，不抛异常并删掉坏条目', () async {
+      final dir = Directory('${tmp.path}/html_disk_corrupt')
+        ..createSync(recursive: true);
+      final writer = HtmlBubbleImageCache();
+      await writer.attachDisk(dir);
+      writer.put('corrupt', await _makeImage(), height: 20);
+      await writer.flushDisk();
+      final file = File(
+        '${dir.path}/${HtmlBubbleRenderer.stableHash('corrupt')}.png',
+      );
+      expect(file.existsSync(), isTrue);
+      file.writeAsBytesSync(<int>[1, 2, 3]);
+
+      final reader = HtmlBubbleImageCache();
+      await reader.attachDisk(dir);
+      expect(reader.hasDisk('corrupt'), isTrue);
+      expect(await reader.hydrate('corrupt'), isFalse);
+      expect(reader.contains('corrupt'), isFalse);
+      expect(reader.hasDisk('corrupt'), isFalse);
+      expect(file.existsSync(), isFalse);
+      reader.detachDisk();
+      writer.detachDisk();
+    });
+
+    test(
+      '磁盘命中：enqueue 不排 WebView，hydrate 后 isSettled 且 listenKey 通知',
+      () async {
+        final dir = Directory('${tmp.path}/html_disk_enqueue')
+          ..createSync(recursive: true);
+        final cache = HtmlBubbleImageCache(maxEntries: 2);
+        await cache.attachDisk(dir);
+        cache.put(
+          'disk-only',
+          await _makeImage(),
+          height: 77,
+          convId: 'chat-warm',
+        );
+        await cache.flushDisk();
+        cache.clear(); // 内存空，磁盘命中仍在
+        expect(cache.contains('disk-only'), isFalse);
+        expect(cache.hasDisk('disk-only'), isTrue);
+
+        final renderer = HtmlBubbleRenderer(cache: cache);
+        var notified = 0;
+        renderer.listenKey('disk-only').addListener(() => notified++);
+        renderer.enqueue(
+          const HtmlBubbleRequest(
+            key: 'disk-only',
+            document: '<html><body>cached</body></html>',
+            width: 200,
+            estimatedHeight: 30,
+          ),
+        );
+        expect(renderer.queuedRequestCountForTest, 0);
+        expect(renderer.isSettled('disk-only'), isFalse);
+        await pumpEventQueue(times: 100);
+        expect(renderer.isSettled('disk-only'), isTrue);
+        expect(notified, 1);
+        expect(renderer.queuedRequestCountForTest, 0);
+        expect(HtmlBubbleRenderer.cachedHeight('disk-only'), 77);
+        renderer.dispose();
+        cache.clear();
+        cache.detachDisk();
+      },
+    );
+
+    test('hydrateChat 只恢复该聊天记录的 key', () async {
+      final dir = Directory('${tmp.path}/html_disk_chat')
+        ..createSync(recursive: true);
+      final writer = HtmlBubbleImageCache(maxEntries: 8);
+      await writer.attachDisk(dir);
+      writer.put('chat-a-1', await _makeImage(), height: 11, convId: 'chat-a');
+      writer.put('chat-a-2', await _makeImage(), height: 12, convId: 'chat-a');
+      writer.put('chat-b-1', await _makeImage(), height: 13, convId: 'chat-b');
+      await writer.flushDisk();
+      writer.detachDisk();
+      writer.clear();
+
+      final reader = HtmlBubbleImageCache(maxEntries: 8);
+      await reader.attachDisk(dir);
+      await reader.hydrateChat('chat-a');
+      expect(reader.contains('chat-a-1'), isTrue);
+      expect(reader.contains('chat-a-2'), isTrue);
+      expect(reader.contains('chat-b-1'), isFalse);
+      reader.clear();
+      reader.detachDisk();
     });
   });
 
@@ -520,6 +656,174 @@ void main() {
           assets: const <String, String>{},
         ),
         isNull,
+      );
+    });
+  });
+
+  group('聊天背景首帧跟随当前默认 / 绑定', () {
+    String assetOf(ChatBackground background) =>
+        (background.provider! as AssetImage).assetName;
+
+    test('hydrate + 无覆盖：默认改咖啡馆后首帧是咖啡馆，不是上次的图书馆', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.resolveForChat(
+        convId: 'chat-switch',
+        theme: CustomThemeStore.builtinById('builtin_bg_library'),
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      expect(
+        assetOf(cache.initialFor('chat-switch')),
+        'assets/chat_backgrounds/library.jpg',
+      );
+
+      await CustomThemeStore.hydrateBindings();
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+
+      final initial = cache.initialFor('chat-switch');
+      expect(initial.active, isTrue);
+      expect(assetOf(initial), 'assets/chat_backgrounds/cafe.jpg');
+      expect(initial.bundledAsset, 'assets/chat_backgrounds/cafe.jpg');
+    });
+
+    test('hydrate + 无覆盖：默认改成用户上传壁纸后首帧不铺上次图书馆', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.resolveForChat(
+        convId: 'chat-upload-default',
+        theme: CustomThemeStore.builtinById('builtin_bg_library'),
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      await CustomThemeStore.hydrateBindings();
+      AppSettings.defaultBackgroundId = 'user_upload_theme';
+
+      final initial = cache.initialFor('chat-upload-default');
+      expect(initial.active, isTrue);
+      expect(initial.provider, isNull);
+      expect(initial.bundledAsset, isNull);
+      expect(initial.sourceKey, startsWith('user_upload_theme|'));
+      expect(initial.provider, isNot(isA<AssetImage>()));
+      final plan = cache.planForBuild(
+        advancedRenderingEnabled: true,
+        resolved: false,
+        resolvedBackground: null,
+        initial: initial,
+      );
+      expect(plan, isNotNull);
+      expect(plan!.active, isTrue);
+      expect(plan.provider, isNull);
+      expect(initial.expectsBitmap, isTrue);
+      expect(plan.expectsBitmap, isTrue);
+      expect(
+        chatRouteNeedsOpaqueBackground(
+          convId: 'chat-upload-default',
+          advancedRenderingEnabled: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('hydrate + 无覆盖：默认用户上传且记住同一张上传图时复用', () async {
+      final cache = ChatBackgroundCache.instance;
+      const uploadTheme = CustomTheme(
+        id: 'user_upload_theme',
+        name: '上传壁纸',
+        background: 'background.png',
+      );
+      final resolved = cache.resolveForChat(
+        convId: 'chat-upload-default',
+        theme: uploadTheme,
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{
+          'background.png': 'data:image/png;base64,AQID',
+        },
+      );
+      expect(resolved, isNotNull);
+      expect(resolved!.provider, isA<MemoryImage>());
+      await CustomThemeStore.hydrateBindings();
+      AppSettings.defaultBackgroundId = 'user_upload_theme';
+
+      final initial = cache.initialFor('chat-upload-default');
+      expect(initial.active, isTrue);
+      expect(initial, same(resolved));
+      expect(initial.sourceKey, startsWith('user_upload_theme|'));
+      expect(
+        cache.planForBuild(
+          advancedRenderingEnabled: true,
+          resolved: false,
+          resolvedBackground: null,
+          initial: initial,
+        ),
+        initial,
+      );
+    });
+
+    test('hydrate + 绑定教室：默认仍是图书馆，首帧立即教室', () async {
+      await CustomThemeStore.hydrateBindings();
+      await CustomThemeStore.bindChat('chat-bind', 'builtin_bg_classroom');
+      final initial = ChatBackgroundCache.instance.initialFor('chat-bind');
+      expect(initial.active, isTrue);
+      expect(assetOf(initial), 'assets/chat_backgrounds/classroom.jpg');
+    });
+
+    test('hydrate + 显式不用主题：即使记住过上次场景，首帧也不再铺图', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.resolveForChat(
+        convId: 'chat-none-hydrated',
+        theme: CustomThemeStore.builtinById('builtin_bg_library'),
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      expect(cache.initialFor('chat-none-hydrated').active, isTrue);
+
+      await CustomThemeStore.hydrateBindings();
+      await CustomThemeStore.bindChat(
+        'chat-none-hydrated',
+        CustomThemeStore.noThemeId,
+      );
+
+      final initial = cache.initialFor('chat-none-hydrated');
+      expect(initial.active, isFalse);
+      expect(initial.provider, isNull);
+      expect(
+        cache.planForBuild(
+          advancedRenderingEnabled: true,
+          resolved: false,
+          resolvedBackground: null,
+          initial: initial,
+        ),
+        isNull,
+      );
+    });
+
+    test('空 convId 不能记住 none；默认咖啡馆时首帧就是咖啡馆', () async {
+      final cache = ChatBackgroundCache.instance;
+      expect(
+        cache.resolveForChat(
+          convId: '',
+          theme: null,
+          advancedRenderingEnabled: true,
+          assets: const <String, String>{},
+        ),
+        isNull,
+      );
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+      final initial = cache.initialFor('');
+      expect(initial.active, isTrue);
+      expect(assetOf(initial), 'assets/chat_backgrounds/cafe.jpg');
+    });
+
+    test('未 hydrate：仍复用上次记住的场景（v50 兼容路径）', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.resolveForChat(
+        convId: 'chat-unhydrated',
+        theme: CustomThemeStore.builtinById('builtin_bg_classroom'),
+        advancedRenderingEnabled: true,
+        assets: const <String, String>{},
+      );
+      expect(
+        assetOf(cache.initialFor('chat-unhydrated')),
+        'assets/chat_backgrounds/classroom.jpg',
       );
     });
   });

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
-import 'dart:io' show Platform;
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -25,22 +26,58 @@ class HtmlBubbleImageEntry {
   final int bytes;
 }
 
+/// 磁盘索引中的一条 HTML 气泡图。
+class _HtmlBubbleDiskEntry {
+  const _HtmlBubbleDiskEntry({
+    required this.height,
+    required this.widthPx,
+    required this.heightPx,
+    required this.lastUsed,
+    required this.bytes,
+  });
+
+  final double height;
+  final int widthPx;
+  final int heightPx;
+  final int lastUsed;
+  final int bytes;
+}
+
 /// HTML 气泡图片 LRU：上限 150 张或 64MB，淘汰时 dispose 图片。
+///
+/// 内存之外还有一层可选的磁盘缓存（`attachDisk` 后开启）：进程被杀后重进
+/// 同一段聊天，可以先 hydrate 回内存，跳过 WebView 重截。测试默认不挂
+/// 磁盘；需要磁盘的用例自己 attach 一个临时目录。
 class HtmlBubbleImageCache {
   HtmlBubbleImageCache({
     this.maxEntries = 150,
     this.maxBytes = 64 * 1024 * 1024,
+    this.diskMaxEntries = 200,
+    this.diskMaxBytes = 80 * 1024 * 1024,
   });
 
   static final HtmlBubbleImageCache instance = HtmlBubbleImageCache();
 
   final int maxEntries;
   final int maxBytes;
+  final int diskMaxEntries;
+  final int diskMaxBytes;
+
+  static const String diskManifestName = 'manifest.json';
 
   final LinkedHashMap<String, HtmlBubbleImageEntry> _entries =
       LinkedHashMap<String, HtmlBubbleImageEntry>();
   int _bytes = 0;
   int _disposedCount = 0;
+
+  Directory? _diskDir;
+  final LinkedHashMap<String, _HtmlBubbleDiskEntry> _diskIndex =
+      LinkedHashMap<String, _HtmlBubbleDiskEntry>();
+  final Map<String, List<String>> _chatKeys = <String, List<String>>{};
+  final Map<String, Future<bool>> _hydrating = <String, Future<bool>>{};
+  Future<void> _diskIo = Future<void>.value();
+  int _diskBytes = 0;
+  bool _manifestScheduled = false;
 
   int get length => _entries.length;
   int get bytes => _bytes;
@@ -57,7 +94,116 @@ class HtmlBubbleImageCache {
     return entry;
   }
 
-  void put(String key, ui.Image image, {required double height}) {
+  /// 当前是否挂了磁盘缓存。测试默认 false。
+  bool get diskEnabled => _diskDir != null;
+
+  /// 磁盘索引里是否有这张图（同步，不读文件 / 不解码）。
+  bool hasDisk(String key) => _diskDir != null && _diskIndex.containsKey(key);
+
+  /// 内存或磁盘索引里记录的气泡高度。
+  double? heightFor(String key) {
+    final entry = _entries[key];
+    if (entry != null) return entry.height;
+    return _diskIndex[key]?.height;
+  }
+
+  /// 挂上磁盘目录并读回 manifest；`main()` 在 `Storage.init` 之后调用。
+  Future<void> attachDisk(Directory dir) async {
+    _diskDir = dir;
+    _diskIndex.clear();
+    _chatKeys.clear();
+    _diskBytes = 0;
+    _manifestScheduled = false;
+    try {
+      await dir.create(recursive: true);
+      final manifest = File('${dir.path}/$diskManifestName');
+      if (!await manifest.exists()) return;
+      final decoded = jsonDecode(await manifest.readAsString());
+      if (decoded is! Map) return;
+      final entries = decoded['entries'];
+      if (entries is Map) {
+        for (final raw in entries.entries) {
+          final key = raw.key.toString();
+          final value = raw.value;
+          if (key.isEmpty || value is! Map) continue;
+          final height = (value['height'] as num?)?.toDouble();
+          if (height == null || !height.isFinite) continue;
+          final filename =
+              value['file']?.toString() ??
+              '${HtmlBubbleRenderer.stableHash(key)}.png';
+          final file = File('${dir.path}/$filename');
+          if (!file.existsSync()) continue;
+          final bytes = (value['bytes'] as num?)?.toInt() ?? file.lengthSync();
+          if (bytes <= 0) continue;
+          final widthPx = (value['widthPx'] as num?)?.toInt() ?? 0;
+          final heightPx = (value['heightPx'] as num?)?.toInt() ?? 0;
+          final lastUsed = (value['lastUsed'] as num?)?.toInt() ?? 0;
+          _diskIndex[key] = _HtmlBubbleDiskEntry(
+            height: height,
+            widthPx: widthPx,
+            heightPx: heightPx,
+            lastUsed: lastUsed,
+            bytes: bytes,
+          );
+          _diskBytes += bytes;
+          // 高度缓存立即可用，首帧估算不必等 hydrate。
+          HtmlBubbleRenderer._rememberHeight(key, height);
+        }
+      }
+      final chats = decoded['chats'];
+      if (chats is Map) {
+        for (final raw in chats.entries) {
+          final chatId = raw.key.toString().trim();
+          final list = raw.value;
+          if (chatId.isEmpty || list is! List) continue;
+          final keys = <String>[
+            for (final key in list)
+              if (_diskIndex.containsKey(key.toString())) key.toString(),
+          ];
+          if (keys.isNotEmpty) _chatKeys[chatId] = keys;
+        }
+      }
+      await _evictDiskIfNeeded();
+    } catch (_) {
+      // 目录不可写 / manifest 损坏：当作没有磁盘缓存，不影响内存路径。
+    }
+  }
+
+  /// 测试用：断开磁盘目录（不清内存图片）。
+  @visibleForTesting
+  void detachDisk() {
+    _diskDir = null;
+    _diskIndex.clear();
+    _chatKeys.clear();
+    _diskBytes = 0;
+    _manifestScheduled = false;
+    _hydrating.clear();
+  }
+
+  /// 等磁盘写入 / manifest 落盘完成（测试用；生产写入都是 unawaited）。
+  Future<void> flushDisk() async {
+    var current = _diskIo;
+    await current;
+    // 被等待的写入可能又排了一次 manifest 写；继续追到链尾稳定。
+    while (!identical(current, _diskIo)) {
+      current = _diskIo;
+      await current;
+    }
+  }
+
+  void put(
+    String key,
+    ui.Image image, {
+    required double height,
+    String? convId,
+  }) {
+    _putMemory(key, image, height: height);
+    final dir = _diskDir;
+    if (dir == null) return;
+    _scheduleDiskWrite(key, image, height, convId);
+  }
+
+  void _putMemory(String key, ui.Image image, {required double height}) {
     final old = _entries.remove(key);
     if (old != null) {
       _bytes -= old.bytes;
@@ -77,6 +223,245 @@ class HtmlBubbleImageCache {
       if (evicted == null) break;
       _bytes -= evicted.bytes;
       _dispose(evicted.image);
+    }
+  }
+
+  /// 从磁盘读回一张图并放进内存；失败 / 损坏会删掉对应条目并返回 false。
+  Future<bool> hydrate(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return Future<bool>.value(false);
+    if (contains(trimmed)) return Future<bool>.value(true);
+    final existing = _hydrating[trimmed];
+    if (existing != null) return existing;
+    final future = _hydrateFromDisk(trimmed);
+    _hydrating[trimmed] = future;
+    unawaited(
+      future.whenComplete(() {
+        if (identical(_hydrating[trimmed], future)) {
+          _hydrating.remove(trimmed);
+        }
+      }),
+    );
+    return future;
+  }
+
+  Future<bool> _hydrateFromDisk(String key) async {
+    final entry = _diskIndex[key];
+    final dir = _diskDir;
+    if (entry == null || dir == null) return false;
+    ui.Image? image;
+    try {
+      final bytes = await _diskFileForKey(key).readAsBytes();
+      if (bytes.isEmpty) throw const FormatException('empty png');
+      final codec = await ui.instantiateImageCodec(bytes);
+      try {
+        final frame = await codec.getNextFrame();
+        image = frame.image;
+      } finally {
+        codec.dispose();
+      }
+      if (image.width <= 0 || image.height <= 0) {
+        throw const FormatException('empty image');
+      }
+      if (_diskDir == null) {
+        image.dispose();
+        return false;
+      }
+      _putMemory(key, image, height: entry.height);
+      HtmlBubbleRenderer._rememberHeight(key, entry.height);
+      _touchDisk(key);
+      return true;
+    } catch (_) {
+      image?.dispose();
+      _dropDiskKey(key);
+      _scheduleManifestWrite();
+      return false;
+    }
+  }
+
+  Future<void> hydrateKeys(Iterable<String> keys) async {
+    for (final key in keys) {
+      await hydrate(key);
+    }
+  }
+
+  /// hydrate 某段聊天上次记录的气泡图（重进聊天 / 300ms 滑入时提前暖）。
+  Future<void> hydrateChat(String convId) async {
+    final key = convId.trim();
+    if (key.isEmpty) return;
+    final keys = _chatKeys[key];
+    if (keys == null || keys.isEmpty) return;
+    await hydrateKeys(List<String>.of(keys));
+  }
+
+  void _scheduleDiskWrite(
+    String key,
+    ui.Image image,
+    double height,
+    String? convId,
+  ) {
+    final widthPx = image.width;
+    final heightPx = image.height;
+    final encoded = image.toByteData(format: ui.ImageByteFormat.png);
+    final chatId = (convId ?? '').trim();
+    unawaited(
+      _enqueueDiskIo(() async {
+        Uint8List bytes;
+        try {
+          final data = await encoded;
+          if (data == null) return;
+          bytes = data.buffer.asUint8List(
+            data.offsetInBytes,
+            data.lengthInBytes,
+          );
+        } catch (_) {
+          return;
+        }
+        if (bytes.isEmpty) return;
+        final dir = _diskDir;
+        if (dir == null) return;
+        try {
+          await dir.create(recursive: true);
+          await _diskFileForKey(key).writeAsBytes(bytes, flush: true);
+        } catch (_) {
+          return;
+        }
+        if (!identical(_diskDir, dir)) return;
+        final previous = _diskIndex.remove(key);
+        if (previous != null) _diskBytes -= previous.bytes;
+        _diskIndex[key] = _HtmlBubbleDiskEntry(
+          height: height,
+          widthPx: widthPx,
+          heightPx: heightPx,
+          lastUsed: DateTime.now().millisecondsSinceEpoch,
+          bytes: bytes.length,
+        );
+        _diskBytes += bytes.length;
+        if (chatId.isNotEmpty) _recordChatKey(chatId, key);
+        await _evictDiskIfNeeded();
+        await _writeManifest();
+      }),
+    );
+  }
+
+  File _diskFileForKey(String key) {
+    final dir = _diskDir!;
+    return File('${dir.path}/${HtmlBubbleRenderer.stableHash(key)}.png');
+  }
+
+  void _recordChatKey(String convId, String key) {
+    final list = _chatKeys.putIfAbsent(convId, () => <String>[]);
+    list.remove(key);
+    list.add(key);
+    while (list.length > 200) {
+      list.removeAt(0);
+    }
+    while (_chatKeys.length > 64) {
+      _chatKeys.remove(_chatKeys.keys.first);
+    }
+  }
+
+  void _removeChatKey(String key) {
+    for (final entry in _chatKeys.entries.toList(growable: false)) {
+      final list = entry.value;
+      list.remove(key);
+      if (list.isEmpty) _chatKeys.remove(entry.key);
+    }
+  }
+
+  void _touchDisk(String key) {
+    final entry = _diskIndex.remove(key);
+    if (entry == null) return;
+    _diskIndex[key] = _HtmlBubbleDiskEntry(
+      height: entry.height,
+      widthPx: entry.widthPx,
+      heightPx: entry.heightPx,
+      lastUsed: DateTime.now().millisecondsSinceEpoch,
+      bytes: entry.bytes,
+    );
+    _scheduleManifestWrite();
+  }
+
+  void _dropDiskKey(String key) {
+    final entry = _diskIndex.remove(key);
+    if (entry != null) _diskBytes -= entry.bytes;
+    _removeChatKey(key);
+    if (_diskDir == null) return;
+    try {
+      final file = _diskFileForKey(key);
+      if (file.existsSync()) file.deleteSync();
+    } catch (_) {
+      // 删不掉也先当 miss；下次 evict 再清。
+    }
+  }
+
+  Future<void> _evictDiskIfNeeded() async {
+    if (_diskDir == null) return;
+    while (_diskIndex.length > diskMaxEntries || _diskBytes > diskMaxBytes) {
+      final key = _diskIndex.keys.first;
+      final entry = _diskIndex.remove(key);
+      if (entry == null) break;
+      _diskBytes -= entry.bytes;
+      _removeChatKey(key);
+      try {
+        final file = _diskFileForKey(key);
+        if (await file.exists()) await file.delete();
+      } catch (_) {
+        // 单个文件删不掉不阻塞其它淘汰。
+      }
+    }
+  }
+
+  Future<void> _enqueueDiskIo(Future<void> Function() action) {
+    final next = _diskIo.then((_) => action()).catchError((Object _) {});
+    _diskIo = next;
+    return next;
+  }
+
+  void _scheduleManifestWrite() {
+    if (_diskDir == null || _manifestScheduled) return;
+    _manifestScheduled = true;
+    unawaited(
+      _enqueueDiskIo(() async {
+        _manifestScheduled = false;
+        await _writeManifest();
+      }),
+    );
+  }
+
+  Future<void> _writeManifest() async {
+    final dir = _diskDir;
+    if (dir == null) return;
+    try {
+      await dir.create(recursive: true);
+      final entries = <String, Object?>{};
+      for (final entry in _diskIndex.entries) {
+        entries[entry.key] = <String, Object?>{
+          'file': '${HtmlBubbleRenderer.stableHash(entry.key)}.png',
+          'height': entry.value.height,
+          'widthPx': entry.value.widthPx,
+          'heightPx': entry.value.heightPx,
+          'lastUsed': entry.value.lastUsed,
+          'bytes': entry.value.bytes,
+        };
+      }
+      final chats = <String, Object?>{};
+      for (final entry in _chatKeys.entries) {
+        final keys = [
+          for (final key in entry.value)
+            if (_diskIndex.containsKey(key)) key,
+        ];
+        if (keys.isNotEmpty) chats[entry.key] = keys;
+      }
+      final encoded = jsonEncode(<String, Object?>{
+        'version': 1,
+        'entries': entries,
+        'chats': chats,
+      });
+      await File('${dir.path}/$diskManifestName')
+          .writeAsString(encoded, flush: true);
+    } catch (_) {
+      // manifest 写失败只丢磁盘命中，不影响当前会话。
     }
   }
 
@@ -125,10 +510,14 @@ class HtmlBubbleRequest {
 ///   托管 Flutter WebViewWidget。Android 不能走这条路：platform view 会
 ///   穿透 z-order，盖住顶栏 / 输入栏并吃掉列表手势。
 class HtmlBubbleRenderer extends ChangeNotifier {
-  HtmlBubbleRenderer({HtmlBubbleImageCache? cache})
-    : cache = cache ?? HtmlBubbleImageCache.instance;
+  HtmlBubbleRenderer({HtmlBubbleImageCache? cache, String? convId})
+    : cache = cache ?? HtmlBubbleImageCache.instance,
+      convId = (convId ?? '').trim().isEmpty ? null : convId!.trim();
 
   final HtmlBubbleImageCache cache;
+
+  /// 这张渲染器所属聊天，用于把磁盘截图按聊天归档，重进时精准预热。
+  final String? convId;
 
   /// 宿主 `flutter test` 在 Linux 上为 false，继续走 [HtmlBubbleRenderHost]；
   /// Android 真机为 true，走原生隐藏 WebView 截屏。
@@ -148,6 +537,9 @@ class HtmlBubbleRenderer extends ChangeNotifier {
   final Queue<HtmlBubbleRequest> _queue = Queue<HtmlBubbleRequest>();
   final Set<String> _queuedKeys = <String>{};
   final Set<String> _failedKeys = <String>{};
+
+  /// 正在从磁盘 hydrate 的 key：避免同一张图重复解码。
+  final Set<String> _hydratingFromDisk = <String>{};
   _HtmlBubbleRenderHostState? _host;
   bool _pumping = false;
   bool _disposed = false;
@@ -183,6 +575,30 @@ class HtmlBubbleRenderer extends ChangeNotifier {
   bool isSettled(String key) =>
       _captureUnsupported || cache.contains(key) || _failedKeys.contains(key);
 
+  /// 跨进程稳定的 FNV-1a 64-bit 摘要（16 位小写 hex）。
+  ///
+  /// Dart 的 [Object.hashCode] 不保证进程重启后不变，不能做磁盘缓存身份。
+  /// 这里按 32-bit 高低位手算，避免依赖 native int 溢出行为；同一输入永远
+  /// 得到同一个值。用 FNV-1a：先异或字节，再乘 64-bit 素数
+  /// `0x100000001b3`。
+  static String stableHash(String input) {
+    const primeHigh = 0x00000100;
+    const primeLow = 0x000001B3;
+    var high = 0xcbf29ce4;
+    var low = 0x84222325;
+    for (final byte in utf8.encode(input)) {
+      low ^= byte;
+      final currentLow = low;
+      final product = currentLow * primeLow;
+      final carry = product >> 32;
+      low = product & 0xFFFFFFFF;
+      high = (high * primeLow + currentLow * primeHigh + carry) & 0xFFFFFFFF;
+    }
+    final highHex = high.toRadixString(16).padLeft(8, '0');
+    final lowHex = low.toRadixString(16).padLeft(8, '0');
+    return '$highHex$lowHex';
+  }
+
   static String imageCacheKey({
     required String stableMessageId,
     required double width,
@@ -194,8 +610,8 @@ class HtmlBubbleRenderer extends ChangeNotifier {
     required bool hasBackground,
   }) {
     return '$stableMessageId|${width.toStringAsFixed(1)}|'
-        '${fontSize.toStringAsFixed(1)}|${css.hashCode}|'
-        '${richTextCss.hashCode}|$role|${brightness.name}|'
+        '${fontSize.toStringAsFixed(1)}|${stableHash(css)}|'
+        '${stableHash(richTextCss)}|$role|${brightness.name}|'
         '${hasBackground ? 1 : 0}';
   }
 
@@ -228,10 +644,49 @@ class HtmlBubbleRenderer extends ChangeNotifier {
         _failedKeys.contains(request.key)) {
       return;
     }
+    if (cache.hasDisk(request.key)) {
+      // 磁盘已有：不排 WebView，先 hydrate；只有失败才回退到截图队列。
+      if (_hydratingFromDisk.add(request.key)) {
+        unawaited(_hydrateThenMaybeCapture(request));
+      }
+      return;
+    }
     _queuedKeys.add(request.key);
     _queue.add(request);
     _schedulePump();
   }
+
+  Future<void> _hydrateThenMaybeCapture(HtmlBubbleRequest request) async {
+    final key = request.key;
+    var hydrated = false;
+    try {
+      hydrated = await cache.hydrate(key);
+    } catch (_) {
+      hydrated = false;
+    }
+    _hydratingFromDisk.remove(key);
+    if (_disposed) return;
+    if (hydrated && cache.contains(key)) {
+      final height = cache.heightFor(key);
+      if (height != null) _rememberHeight(key, height);
+      _failedKeys.remove(key);
+      _notifyKeySettled(key);
+      notifyListeners();
+      return;
+    }
+    if (_captureUnsupported) return;
+    if (cache.contains(key) ||
+        _queuedKeys.contains(key) ||
+        _failedKeys.contains(key)) {
+      return;
+    }
+    _queuedKeys.add(key);
+    _queue.add(request);
+    _schedulePump();
+  }
+
+  @visibleForTesting
+  int get queuedRequestCountForTest => _queue.length;
 
   void _attachHost(_HtmlBubbleRenderHostState host) {
     if (_disposed) return;
@@ -407,7 +862,7 @@ class HtmlBubbleRenderer extends ChangeNotifier {
   /// 一个 key 有了最终结果：写缓存 / 实测高度，然后只通知这个 key，
   /// 同时保留整页 [notifyListeners] 给聊天页的揭示检查。
   void _settleCapture(String key, ui.Image image, double height) {
-    cache.put(key, image, height: height);
+    cache.put(key, image, height: height, convId: convId);
     _rememberHeight(key, height);
     if (_disposed) return;
     _notifyKeySettled(key);
@@ -486,6 +941,7 @@ class HtmlBubbleRenderer extends ChangeNotifier {
     _disposed = true;
     _queue.clear();
     _queuedKeys.clear();
+    _hydratingFromDisk.clear();
     _host = null;
     for (final notifier in _keySettled.values) {
       notifier.dispose();

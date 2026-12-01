@@ -8,6 +8,7 @@ import 'package:flutter/widgets.dart';
 import '../widgets/frosted_chrome.dart';
 import 'advanced_rendering.dart';
 import 'custom_themes.dart';
+import 'storage.dart';
 
 /// 聊天背景在第一帧要画什么（v0.50.0 进出闪烁修复）。
 ///
@@ -19,6 +20,7 @@ class ChatBackground {
     this.bundledAsset,
     this.active = true,
     this.sourceKey = '',
+    this.awaitingImage = false,
   });
 
   /// 显式「不使用自定义主题」：没有背景层。
@@ -41,7 +43,17 @@ class ChatBackground {
   /// 用来在重进同一段聊天时复用同一个 provider / 已解码图。
   final String sourceKey;
 
+  /// 位图还没就绪（例如刚改成用户上传、还没有可复用的 provider）。
+  /// 为 true 时聊天页必须先铺 [sceneFallbackColor]，不能露出浅色 scaffold。
+  final bool awaitingImage;
+
   bool get hasImage => active && provider != null;
+
+  /// 有照片、或正在等照片：底下用深色兜底。纯 CSS / 小说纸面为 false。
+  bool get expectsBitmap =>
+      awaitingImage ||
+      provider != null ||
+      (bundledAsset ?? '').trim().isNotEmpty;
 }
 
 /// 聊天背景的跨页面小缓存 + 首帧选择。
@@ -164,11 +176,114 @@ class ChatBackgroundCache {
     sourceKey: defaultBundledAsset,
   );
 
-  /// 进入聊天第一帧用的背景：上次这段聊天的背景，否则默认图书馆。
+  /// 当前 App 默认背景对应的内置场景；默认不是内置主题时回落图书馆。
+  ///
+  /// 首帧不能再盲目复用「上次这段聊天画过的场景」：用户可能刚把 App 默认
+  /// 或这段聊天的绑定改掉，重进时应立即按新配置铺图。
+  ChatBackground get currentDefaultBuiltin {
+    final theme = CustomThemeStore.builtinById(AppSettings.defaultBackgroundId);
+    final bundled = (theme?.bundledAsset ?? '').trim();
+    if (theme == null || bundled.isEmpty) return defaultBackground;
+    final relative = (theme.background ?? '').trim();
+    return ChatBackground(
+      provider: AssetImage(bundled),
+      bundledAsset: bundled,
+      sourceKey: '${theme.id}|$bundled|$relative',
+    );
+  }
+
+  /// 进入聊天第一帧用的背景：当前绑定 / 默认优先，必要时复用同 sourceKey
+  /// 的已解析 provider；绑定表还没 hydrate 时保留旧版「上次场景」行为。
   ChatBackground initialFor(String convId) {
     final key = convId.trim();
-    if (key.isEmpty) return defaultBackground;
-    return _lastByChat[key] ?? defaultBackground;
+    // 空 convId 不能记住「显式不用主题」：首帧始终铺当前 App 默认内置。
+    if (key.isEmpty) return currentDefaultBuiltin;
+
+    if (!CustomThemeStore.bindingsHydrated) {
+      return _lastByChat[key] ?? currentDefaultBuiltin;
+    }
+
+    final override = CustomThemeStore.partsOverrideForChatSync(key);
+    if (override == null) return _defaultOrMatchingRemembered(key);
+    if (override.isEmpty) return ChatBackground.none;
+
+    final backgroundId = (override.backgroundId ?? '').trim();
+    if (backgroundId.isEmpty) return _defaultOrMatchingRemembered(key);
+    if (CustomThemeStore.isNoThemeId(backgroundId)) {
+      return ChatBackground.none;
+    }
+
+    final builtin = CustomThemeStore.builtinById(backgroundId);
+    if (builtin != null) {
+      final bundled = (builtin.bundledAsset ?? '').trim();
+      final relative = (builtin.background ?? '').trim();
+      final sourceKey = '${builtin.id}|$bundled|$relative';
+      final remembered = _matchingRemembered(key, sourceKey);
+      if (remembered != null) return remembered;
+      if (bundled.isEmpty) {
+        // 纯 CSS 预设当背景：没有可立即铺的图，但仍算有背景层。
+        return ChatBackground(sourceKey: sourceKey);
+      }
+      return ChatBackground(
+        provider: AssetImage(bundled),
+        bundledAsset: bundled,
+        sourceKey: sourceKey,
+      );
+    }
+
+    // 用户上传背景：只有已经记住同一主题的 provider 时才复用；否则首帧
+    // 保持 active、没有图片，让聊天页铺 sceneFallbackColor 深色底，等
+    // resolveForChat 解码。绝不能回落 none（会露出浅色 scaffold），也
+    // 不能闪一张别的场景。
+    final remembered = _lastByChat[key];
+    if (remembered != null &&
+        remembered.active &&
+        remembered.sourceKey.startsWith('$backgroundId|')) {
+      return remembered;
+    }
+    return _pendingUploadBackground(backgroundId);
+  }
+
+  ChatBackground _defaultOrMatchingRemembered(String key) {
+    final defaultId = AppSettings.defaultBackgroundId;
+    final builtin = CustomThemeStore.builtinById(defaultId);
+    final bundled = (builtin?.bundledAsset ?? '').trim();
+
+    // 默认仍是内置场景：同 sourceKey 才复用上次的 provider，否则立即铺
+    // 当前内置图。
+    if (builtin != null && bundled.isNotEmpty) {
+      final current = currentDefaultBuiltin;
+      return _matchingRemembered(key, current.sourceKey) ?? current;
+    }
+
+    // 默认是用户上传壁纸（或没有可铺的内置资源）：只有上次记住的就是
+    // 同一张上传图时才复用；否则首帧保持 active、没有图片，聊天页铺
+    // sceneFallbackColor 深色底，等 resolveForChat 解码。不能回落 none
+    // （浅色 scaffold），也不能回落图书馆兜底。
+    final remembered = _lastByChat[key];
+    if (remembered != null &&
+        remembered.active &&
+        remembered.sourceKey.startsWith('$defaultId|')) {
+      return remembered;
+    }
+    return _pendingUploadBackground(defaultId);
+  }
+
+  /// 用户上传壁纸还没有可复用的 provider：背景层仍然要在，这样首帧是
+  /// [ChatBackground.sceneFallbackColor] 深色底 + 不透明滑入，而不是
+  /// 浅色 scaffold，也不是上一张内置场景。
+  ChatBackground _pendingUploadBackground(String backgroundId) {
+    final id = backgroundId.trim();
+    return ChatBackground(
+      sourceKey: id.isEmpty ? '' : '$id|',
+      awaitingImage: id.isNotEmpty,
+    );
+  }
+
+  ChatBackground? _matchingRemembered(String key, String sourceKey) {
+    final remembered = _lastByChat[key];
+    if (remembered == null || !remembered.active) return null;
+    return remembered.sourceKey == sourceKey ? remembered : null;
   }
 
   /// 根据当前绑定主题解析背景。

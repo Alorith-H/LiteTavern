@@ -439,7 +439,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    _htmlRenderer = HtmlBubbleRenderer()..addListener(_onHtmlRendererChanged);
+    _htmlRenderer = HtmlBubbleRenderer(convId: _convId)
+      ..addListener(_onHtmlRendererChanged);
+    // 磁盘里有上次的气泡截图就提前 hydrate，重进聊天尽量不重开 WebView。
+    unawaited(HtmlBubbleImageCache.instance.hydrateChat(_convId));
     _initialBackground = ChatBackgroundCache.instance.initialFor(_convId);
     // 重进聊天：消息快照和上次布局一起读出，第一帧就落在上次的位置。
     final snapshot = ChatVisitCache.instance.read(_convId);
@@ -4031,10 +4034,13 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// 末尾带上列表位置，避免两条完全相同的消息共用同一个缓存条目。
   String _messageStableKey(ChatMessage m, int index) {
     final sender = m.senderId ?? '';
-    final error = m.error?.hashCode ?? 0;
+    final error = m.error == null
+        ? '0'
+        : HtmlBubbleRenderer.stableHash(m.error!);
     final usage = m.currentVariantUsage;
     return '${m.timestamp}|${m.role}|$sender|${m.variantIndex}|'
-        '${m.variants.length}|${m.content.length}|${m.content.hashCode}|'
+        '${m.variants.length}|${m.content.length}|'
+        '${HtmlBubbleRenderer.stableHash(m.content)}|'
         '${m.hidden ? 1 : 0}|$error|${m.images.length}|'
         '${m.senderName ?? ''}|${m.model ?? ''}|'
         '${m.promptTokens ?? -1}|${m.completionTokens ?? -1}|'
@@ -4222,7 +4228,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         : 12.0;
     // 短 scrim 的颜色：有场景照片时用场景兜底深色（绝不是浅色奶油），
     // 没有照片的 AR 主题 / 深色主题则跟随 scaffold 底色。
-    final scrimColor = backgroundProvider != null
+    final scrimColor = chatBackground?.expectsBitmap == true
         ? ChatBackground.sceneFallbackColor
         : Theme.of(context).scaffoldBackgroundColor;
     _scheduleFloatingBarMeasure();
@@ -4362,7 +4368,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                             // 有照片时：解码前 / 解码失败露出的必须是深色兜底，
                             // 不能是浅色主题的 scaffold 奶油色。纯 CSS 主题没有
                             // 照片，继续用主题底色（小说纸面等不受影响）。
-                            color: backgroundProvider != null
+                            color: chatBackground.expectsBitmap
                                 ? ChatBackground.sceneFallbackColor
                                 : Theme.of(context).scaffoldBackgroundColor,
                           ),

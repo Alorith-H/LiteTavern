@@ -24,6 +24,7 @@ void main() {
   });
 
   tearDown(() {
+    CustomThemeStore.resetBindingsCacheForTest();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 

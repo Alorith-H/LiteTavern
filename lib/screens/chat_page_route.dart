@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../services/chat_background_cache.dart';
+import '../services/html_bubble_renderer.dart';
 import '../services/storage.dart';
 
 /// 聊天页路由的 convId 规则，必须与 `ChatScreenState._convId` 保持一致：
@@ -56,6 +59,12 @@ Route<T> buildChatRoute<T>({
   if (!opaqueBackground) {
     return MaterialPageRoute<T>(builder: builder);
   }
+  // 300ms 不透明滑入期间先开始首帧背景解码（以及 HTML 气泡磁盘图 hydrate），
+  // 不等 ChatScreen.initState 才动手；不能阻塞路由 / 首帧。
+  _warmInitialBackground(
+    (cache ?? ChatBackgroundCache.instance).initialFor(convId),
+  );
+  unawaited(HtmlBubbleImageCache.instance.hydrateChat(convId));
   return PageRouteBuilder<T>(
     opaque: true,
     transitionDuration: kChatOpaqueSlideDuration,
@@ -69,4 +78,21 @@ Route<T> buildChatRoute<T>({
       return SlideTransition(position: slide, child: child);
     },
   );
+}
+
+/// 路由滑入时提前解码首帧背景：内置场景走 [ChatBackgroundCache.decodeAsset]，
+/// 用户背景已有字节时走 [ChatBackgroundCache.decodeBytes]。
+void _warmInitialBackground(ChatBackground background) {
+  final asset = (background.bundledAsset ?? '').trim();
+  if (asset.isNotEmpty) {
+    unawaited(ChatBackgroundCache.instance.decodeAsset(asset));
+    return;
+  }
+  final provider = background.provider;
+  final sourceKey = background.sourceKey.trim();
+  if (provider is MemoryImage && sourceKey.isNotEmpty) {
+    unawaited(
+      ChatBackgroundCache.instance.decodeBytes(sourceKey, provider.bytes),
+    );
+  }
 }

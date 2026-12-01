@@ -8,6 +8,7 @@ import 'package:litetavern/screens/chat_screen.dart';
 import 'package:litetavern/services/chat_background_cache.dart';
 import 'package:litetavern/services/chat_reveal.dart';
 import 'package:litetavern/services/chat_visit_cache.dart';
+import 'package:litetavern/services/custom_themes.dart';
 import 'package:litetavern/services/storage.dart';
 import 'package:litetavern/widgets/common.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -38,6 +39,7 @@ void main() {
   tearDown(() {
     ChatBackgroundCache.assetDecodeEnabled = true;
     ChatVisitCache.instance.clear();
+    CustomThemeStore.resetBindingsCacheForTest();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
