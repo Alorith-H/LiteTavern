@@ -225,6 +225,10 @@ abstract final class FrostedContentFade {
 
 /// 顶栏 / 输入栏的模糊带：整块 rect 只跑一个降采样 [BackdropFilter]，
 /// 再叠当前 scrim 渐变。带本身不拦截滚动 / 点击，胶囊仍然单独可点。
+///
+/// 带的外缘用 [ShaderMask] + [BlendMode.dstIn] 把「模糊 + 着色」当成一个
+/// 整体做 alpha 渐隐：实心区保持完全不透明，[fadeLength] 内一路淡到全透明，
+/// 让磨砂霜面本身融进照片，而不是在 ClipRect 边缘留下一条硬模糊线。
 class FrostedChromeBand extends StatelessWidget {
   const FrostedChromeBand({
     super.key,
@@ -232,12 +236,48 @@ class FrostedChromeBand extends StatelessWidget {
     required this.gradient,
     this.top,
     this.bottom,
+    this.solidAtTop = true,
   });
+
+  /// 实心区之后（[solidAtTop] 为 false 时是之前）的霜面渐隐长度（dp）。
+  ///
+  /// 旧 scrim 的 tint 只有 24 / 28dp，模糊却一直保持到 ClipRect 硬边，
+  /// 所以照片上会出现一条硬横线。这里把模糊和着色一起拉到 96dp 渐隐。
+  static const double fadeLength = 96;
 
   final double height;
   final Gradient gradient;
   final double? top;
   final double? bottom;
+
+  /// true：带顶是实心霜面，往下渐隐（顶栏带）。
+  /// false：带顶透明，往底部实心霜面渐隐（输入栏带）。
+  final bool solidAtTop;
+
+  /// 供 [ShaderMask] 使用的 alpha 渐变：实心区纯白（保留），外缘透明（擦除）。
+  static LinearGradient maskGradient({
+    required double height,
+    required bool solidAtTop,
+  }) {
+    final fadeFraction = height <= 0
+        ? 0.0
+        : (fadeLength / height).clamp(0.0, 1.0).toDouble();
+    final solidFraction = 1.0 - fadeFraction;
+    if (solidAtTop) {
+      return LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: const [Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x00FFFFFF)],
+        stops: [0, solidFraction, 1],
+      );
+    }
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: const [Color(0x00FFFFFF), Color(0xFFFFFFFF), Color(0xFFFFFFFF)],
+      stops: [0, fadeFraction, 1],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -248,13 +288,20 @@ class FrostedChromeBand extends StatelessWidget {
       bottom: bottom,
       height: height,
       child: IgnorePointer(
-        child: ClipRect(
-          child: BackdropFilter(
-            filter: FrostedChromeMaterial.backdropFilter,
-            child: DecoratedBox(
-              decoration: BoxDecoration(gradient: gradient),
-              // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
-              child: const SizedBox.expand(),
+        child: ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) => maskGradient(
+            height: height,
+            solidAtTop: solidAtTop,
+          ).createShader(bounds),
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: FrostedChromeMaterial.backdropFilter,
+              child: DecoratedBox(
+                decoration: BoxDecoration(gradient: gradient),
+                // DecoratedBox 无 child 时在部分引擎上会收成 0 高，渐隐等于没画。
+                child: const SizedBox.expand(),
+              ),
             ),
           ),
         ),

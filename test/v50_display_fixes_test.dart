@@ -631,7 +631,7 @@ void main() {
       expect(decoration.borderRadius, BorderRadius.circular(22));
     });
 
-    testWidgets('模糊带只有一个共享的降采样 BackdropFilter', (tester) async {
+    testWidgets('模糊带只有一个共享的降采样 BackdropFilter，并用 dstIn 渐隐外缘', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
           home: Stack(
@@ -657,60 +657,128 @@ void main() {
       expect(find.byType(BackdropFilter), findsOneWidget);
       final band = tester.widget<BackdropFilter>(find.byType(BackdropFilter));
       expect(band.filter, same(FrostedChromeMaterial.backdropFilter));
+
+      // 遮罩必须罩住「模糊 + tint」整块输出，而不是只给某段文字做渐隐。
+      expect(find.byType(ShaderMask), findsOneWidget);
+      final mask = tester.widget<ShaderMask>(find.byType(ShaderMask));
+      expect(mask.blendMode, BlendMode.dstIn);
+      expect(
+        find.descendant(
+          of: find.byType(ShaderMask),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    test('霜面带 fadeLength 拉到 96dp，顶 / 底方向 alpha 正确', () {
+      expect(FrostedChromeBand.fadeLength, 96);
+      expect(FrostedChromeBand.fadeLength, greaterThan(24));
+      expect(FrostedChromeBand.fadeLength, greaterThan(28));
+
+      // 顶带：0 处不透明，实心区结束后到 1 处透明。
+      final top = FrostedChromeBand.maskGradient(height: 120, solidAtTop: true);
+      expect(top.colors.first, const Color(0xFFFFFFFF));
+      expect(top.colors.last, const Color(0x00FFFFFF));
+      // solidHeight = 120 - 96 = 24
+      expect(top.stops![1], closeTo(24 / 120, 0.0001));
+
+      // 底带：0 处透明，96dp 后进入不透明实心区。
+      final bottom = FrostedChromeBand.maskGradient(
+        height: 160,
+        solidAtTop: false,
+      );
+      expect(bottom.colors.first, const Color(0x00FFFFFF));
+      expect(bottom.colors.last, const Color(0xFFFFFFFF));
+      expect(bottom.stops![1], closeTo(96 / 160, 0.0001));
+    });
+
+    test('聊天页源码：两带共用 fadeLength，不再用 24/28 短尾巴', () {
+      final source = File('lib/screens/chat_screen.dart').readAsStringSync();
+      expect(source, isNot(contains('_topScrimFade')));
+      expect(source, isNot(contains('_bottomScrimFade')));
+      expect(
+        RegExp(r'FrostedChromeBand\.fadeLength').allMatches(source).length,
+        greaterThanOrEqualTo(2),
+      );
+      expect(source, contains('solidAtTop: true'));
+      expect(source, contains('solidAtTop: false'));
+      // AR 关时两条带仍不会入 Stack。
+      expect(source, contains('if (frostedChrome) ...['));
+    });
+
+    test('三处背景网格共用选中缩略图：3dp primary 环 + primary 对勾', () {
+      final source = File('lib/screens/custom_themes_screen.dart')
+          .readAsStringSync();
+      // 1 处构造 + 3 处网格使用。
+      expect(
+        RegExp(r'_BackgroundThumb\(').allMatches(source).length,
+        greaterThanOrEqualTo(4),
+      );
+      expect(source, contains('static const double selectedRingWidth = 3;'));
+      expect(source, contains('Icons.check'));
+      expect(source, contains('color: scheme.primary'));
+      expect(source, isNot(contains('width: selected ? 2 : 1')));
+    });
+
+    test('三处背景选择首开默认图书馆', () async {
+      expect(AppSettings.defaultBackgroundId, AppSettings.kDefaultBackgroundId);
+      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+      final parts = await CustomThemeStore.resolveForChat('fresh-chat');
+      expect(parts.backgroundId, 'builtin_bg_library');
     });
   });
 
-    test('列表内容渐隐比旧 scrim 长，AR 关时不产生 ShaderMask', () {
-      expect(FrostedContentFade.topFadeLength, greaterThan(24));
-      expect(FrostedContentFade.bottomFadeLength, greaterThan(28));
-      expect(FrostedContentFade.topFadeLength, 72);
-      expect(FrostedContentFade.bottomFadeLength, 96);
+  test('列表内容渐隐比旧 scrim 长，AR 关时不产生 ShaderMask', () {
+    expect(FrostedContentFade.topFadeLength, greaterThan(24));
+    expect(FrostedContentFade.bottomFadeLength, greaterThan(28));
+    expect(FrostedContentFade.topFadeLength, 72);
+    expect(FrostedContentFade.bottomFadeLength, 96);
 
-      const bounds = Rect.fromLTWH(0, 0, 400, 2000);
-      final g = FrostedContentFade.maskGradient(
-        bounds: bounds,
-        headerBottom: 200,
-        composerReserve: 160,
-      );
-      expect(g.colors.length, 6);
-      expect(g.stops, isNotNull);
-      // stops 单调
-      final stops = g.stops!;
-      for (var i = 1; i < stops.length; i++) {
-        expect(stops[i], greaterThanOrEqualTo(stops[i - 1]));
-      }
-      // 顶栏盒子以上透明，输入栏保留区内透明
-      expect(stops[1], closeTo(200 / 2000, 0.0001));
-      expect(stops[4], closeTo((2000 - 160) / 2000, 0.0001));
+    const bounds = Rect.fromLTWH(0, 0, 400, 2000);
+    final g = FrostedContentFade.maskGradient(
+      bounds: bounds,
+      headerBottom: 200,
+      composerReserve: 160,
+    );
+    expect(g.colors.length, 6);
+    expect(g.stops, isNotNull);
+    // stops 单调
+    final stops = g.stops!;
+    for (var i = 1; i < stops.length; i++) {
+      expect(stops[i], greaterThanOrEqualTo(stops[i - 1]));
+    }
+    // 顶栏盒子以上透明，输入栏保留区内透明
+    expect(stops[1], closeTo(200 / 2000, 0.0001));
+    expect(stops[4], closeTo((2000 - 160) / 2000, 0.0001));
 
-      // wrap 关闭时不建 ShaderMask
-      const child = SizedBox();
-      final off = FrostedContentFade.wrap(
-        enabled: false,
-        headerBottom: 200,
-        composerReserve: 160,
-        child: child,
-      );
-      expect(off, same(child));
-      expect(off, isNot(isA<ShaderMask>()));
-      final on = FrostedContentFade.wrap(
-        enabled: true,
-        headerBottom: 200,
-        composerReserve: 160,
-        child: child,
-      );
-      expect(on, isA<ShaderMask>());
-      expect((on as ShaderMask).blendMode, BlendMode.dstIn);
-    });
+    // wrap 关闭时不建 ShaderMask
+    const child = SizedBox();
+    final off = FrostedContentFade.wrap(
+      enabled: false,
+      headerBottom: 200,
+      composerReserve: 160,
+      child: child,
+    );
+    expect(off, same(child));
+    expect(off, isNot(isA<ShaderMask>()));
+    final on = FrostedContentFade.wrap(
+      enabled: true,
+      headerBottom: 200,
+      composerReserve: 160,
+      child: child,
+    );
+    expect(on, isA<ShaderMask>());
+    expect((on as ShaderMask).blendMode, BlendMode.dstIn);
+  });
 
-    test('聊天页源码：AR 开才套 ShaderMask，不在照片上铺深色矩形', () {
-      final source = File('lib/screens/chat_screen.dart').readAsStringSync();
-      expect(source, contains('FrostedContentFade.wrap('));
-      expect(source, contains('enabled: frostedChrome'));
-      expect(source, isNot(contains('alpha: 0.42')));
-      expect(source, isNot(contains('alpha: 0.50')));
-    });
-
+  test('聊天页源码：AR 开才套 ShaderMask，不在照片上铺深色矩形', () {
+    final source = File('lib/screens/chat_screen.dart').readAsStringSync();
+    expect(source, contains('FrostedContentFade.wrap('));
+    expect(source, contains('enabled: frostedChrome'));
+    expect(source, isNot(contains('alpha: 0.42')));
+    expect(source, isNot(contains('alpha: 0.50')));
+  });
 
   group('HTML 文本辅助', () {
     test('plainTextFromHtml 去标签并解码实体', () {

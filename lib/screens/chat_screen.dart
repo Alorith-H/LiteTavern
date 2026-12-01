@@ -283,10 +283,6 @@ class _ChatScreenState extends State<ChatScreen> {
   /// AR 开时最后一条气泡 / test-model 标签与输入栏保留区之间的额外空隙。
   static const double _listBottomGapAboveComposer = 28;
 
-  /// 顶 / 底渐隐 scrim 的过渡尾巴（dp），避免正文贴着 chrome 被硬切。
-  static const double _topScrimFade = 24;
-  static const double _bottomScrimFade = 28;
-
   List<MemoryFact> _memories = const [];
   bool _listening = false;
   Dictation? _dictation;
@@ -4406,8 +4402,9 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// 顶部短 scrim 带：很浅地压暗状态栏 + 顶栏盒子，再用 24dp 渐隐收尾。
-  /// 不能铺实色长条，否则图书馆照片会被切成一块深色矩形。
+  /// 顶部 scrim 带：状态栏 + 顶栏盒子保持实心霜面，再往下用 96dp 把
+  /// 模糊和极浅 tint 一起渐隐到照片里。不能铺实色长条，否则图书馆照片
+  /// 会被切成一块深色矩形。
   /// 整条带只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
   /// 顶栏胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
   /// 位于列表之上、浮动顶栏之下。
@@ -4417,10 +4414,11 @@ class _ChatScreenState extends State<ChatScreen> {
         _floatingHeaderTopGap +
         _floatingHeaderButtonSize +
         _floatingHeaderBottomGap;
-    final height = solidHeight + _topScrimFade;
+    final height = solidHeight + FrostedChromeBand.fadeLength;
     return FrostedChromeBand(
       top: 0,
       height: height,
+      solidAtTop: true,
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -4435,16 +4433,17 @@ class _ChatScreenState extends State<ChatScreen> {
     );
   }
 
-  /// 底部短 scrim 带：输入栏保留区只做浅压暗，再用 28dp 向上渐隐。
-  /// 不能铺实色长条，否则照片底部会变成一块深色矩形。
+  /// 底部 scrim 带：输入栏保留区是实心霜面，再往上用 96dp 让模糊与
+  /// 浅 tint 一起渐隐。不能铺实色长条，否则照片底部会变成一块深色矩形。
   /// 整条带同样只跑 [FrostedChromeBand] 里的一个降采样 BackdropFilter，
   /// 输入胶囊自身不再叠第二个模糊。只在 AR 开时入 Stack；
   /// 位于列表之上、浮动输入胶囊之下。
   Widget _buildBottomScrim(Color color, double composerReserve) {
-    final height = composerReserve + _bottomScrimFade;
+    final height = composerReserve + FrostedChromeBand.fadeLength;
     return FrostedChromeBand(
       bottom: 0,
       height: height,
+      solidAtTop: false,
       gradient: LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
@@ -4453,7 +4452,7 @@ class _ChatScreenState extends State<ChatScreen> {
           color.withValues(alpha: 0.08),
           color.withValues(alpha: 0.06),
         ],
-        stops: [0, _bottomScrimFade / height, 1],
+        stops: [0, FrostedChromeBand.fadeLength / height, 1],
       ),
     );
   }

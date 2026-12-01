@@ -683,62 +683,12 @@ Future<bool> showChatThemePicker(BuildContext context, String chatId) async {
                   itemBuilder: (context, i) {
                     final theme = scenes[i];
                     final selectedBg = !explicitNone && currentBg == theme.id;
-                    return InkWell(
+                    return _BackgroundThumb(
+                      theme: theme,
+                      selected: selectedBg,
                       onTap: () => Navigator.pop(
                         ctx,
                         _AppearancePick.background(theme.id),
-                      ),
-                      borderRadius: BorderRadius.circular(12),
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: selectedBg
-                                ? scheme.primary
-                                : scheme.outlineVariant,
-                            width: selectedBg ? 2 : 1,
-                          ),
-                        ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(11),
-                          child: Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              _ThemeThumb(theme: theme),
-                              Positioned(
-                                left: 6,
-                                right: 6,
-                                bottom: 6,
-                                child: Text(
-                                  theme.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white,
-                                    shadows: const [
-                                      Shadow(
-                                        blurRadius: 6,
-                                        color: Colors.black54,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              if (selectedBg)
-                                Positioned(
-                                  top: 6,
-                                  right: 6,
-                                  child: Icon(
-                                    Icons.check_circle,
-                                    color: scheme.primary,
-                                    size: 18,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
                       ),
                     );
                   },
@@ -958,6 +908,98 @@ class _ThemeThumb extends StatelessWidget {
   }
 }
 
+/// 三处背景选择网格共用的缩略图，避免「聊天背景 / 应用默认 / 首页壁纸」
+/// 各自漂移：选中 = 3dp primary 圆角环 + 右上角 primary 圆底对勾；
+/// 未选中只有 1dp 发丝线，不留下像选中一样的粗描边。
+class _BackgroundThumb extends StatelessWidget {
+  const _BackgroundThumb({
+    required this.theme,
+    required this.selected,
+    required this.onTap,
+  });
+
+  /// 选中环厚度：3dp，明显粗于未选中的 1dp 发丝线。
+  static const double selectedRingWidth = 3;
+  static const double _radius = 12;
+
+  final CustomTheme theme;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(_radius),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(_radius),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                _ThemeThumb(theme: theme),
+                Positioned(
+                  left: 6,
+                  right: 6,
+                  bottom: 6,
+                  child: Text(
+                    theme.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                      shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+                    ),
+                  ),
+                ),
+                if (selected)
+                  Positioned(
+                    top: 6,
+                    right: 6,
+                    child: Container(
+                      width: 24,
+                      height: 24,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: scheme.primary,
+                        shape: BoxShape.circle,
+                        boxShadow: const [
+                          BoxShadow(color: Colors.black38, blurRadius: 4),
+                        ],
+                      ),
+                      child: Icon(
+                        Icons.check,
+                        size: 15,
+                        color: scheme.onPrimary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          // 环画在不透明缩略图之上，保证 3dp primary 环不会被图片盖住。
+          IgnorePointer(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(_radius),
+                border: Border.all(
+                  color: selected ? scheme.primary : scheme.outlineVariant,
+                  width: selected ? selectedRingWidth : 1,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 应用默认外观（背景 / 气泡 / 富文本 / 可选控件）。
 Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
   final themes = await CustomThemeStore.list();
@@ -1041,53 +1083,13 @@ Future<void> showAppDefaultAppearancePicker(BuildContext context) async {
                       itemBuilder: (context, i) {
                         final theme = scenes[i];
                         final selected = bg == theme.id;
-                        return InkWell(
+                        return _BackgroundThumb(
+                          theme: theme,
+                          selected: selected,
                           onTap: () {
                             AppSettings.defaultBackgroundId = theme.id;
                             setLocal(() {});
                           },
-                          borderRadius: BorderRadius.circular(12),
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: selected
-                                    ? scheme.primary
-                                    : scheme.outlineVariant,
-                                width: selected ? 2 : 1,
-                              ),
-                            ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(11),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  _ThemeThumb(theme: theme),
-                                  Positioned(
-                                    left: 6,
-                                    right: 6,
-                                    bottom: 6,
-                                    child: Text(
-                                      theme.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.w600,
-                                        color: Colors.white,
-                                        shadows: [
-                                          Shadow(
-                                            blurRadius: 6,
-                                            color: Colors.black54,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
                         );
                       },
                     ),
@@ -1279,53 +1281,13 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                     itemBuilder: (context, i) {
                       final theme = scenes[i];
                       final selected = current == theme.id;
-                      return InkWell(
+                      return _BackgroundThumb(
+                        theme: theme,
+                        selected: selected,
                         onTap: () {
                           AppSettings.homeBackgroundId = theme.id;
                           setLocal(() {});
                         },
-                        borderRadius: BorderRadius.circular(12),
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: selected
-                                  ? scheme.primary
-                                  : scheme.outlineVariant,
-                              width: selected ? 2 : 1,
-                            ),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(11),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                _ThemeThumb(theme: theme),
-                                Positioned(
-                                  left: 6,
-                                  right: 6,
-                                  bottom: 6,
-                                  child: Text(
-                                    theme.name,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w600,
-                                      color: Colors.white,
-                                      shadows: [
-                                        Shadow(
-                                          blurRadius: 6,
-                                          color: Colors.black54,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
                       );
                     },
                   ),
