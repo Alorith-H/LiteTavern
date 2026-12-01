@@ -10,7 +10,8 @@
 /// - C. 键盘：Scaffold 不缩 body；`FrostedChromeBand.bandTopFor` 用整窗
 ///   高度计算，键盘 inset 只移动裁剪窗口。
 /// - D. 磨砂材质：sigma 32 / fadeLength 96；不再有 compose 降采样常量，
-///   没有预模糊壁纸时保留且只保留一个实时 BackdropFilter。
+///   没有预模糊壁纸时保留且只保留一个实时 BackdropFilter；用户上传图同样
+///   按长边 1280 预解码并预模糊。
 /// - E. HTML N×N：`listenKey` 恒等稳定，落定某个 key 只通知该 key。
 /// - F. 和室移除：内置目录 / bundledAssets 只剩五个场景，旧 id 回落图书馆。
 /// - G. AR 关仍是 v0.47：不铺场景、不建磨砂带 / ShaderMask。
@@ -464,6 +465,13 @@ void main() {
       expect(FrostedChromeMaterial.blurSigma, 32);
       expect(FrostedChromeBand.fadeLength, 96);
       expect(FrostedChromeMaterial.backdropTileMode, ui.TileMode.clamp);
+    });
+
+    test('用户上传壁纸长边上限 1280，不放大也不丢比例', () {
+      expect(ChatBackgroundCache.maxLongEdge, 1280);
+      expect(ChatBackgroundCache.scaledSize(4000, 3000), const Size(1280, 960));
+      expect(ChatBackgroundCache.scaledSize(3000, 4000), const Size(960, 1280));
+      expect(ChatBackgroundCache.scaledSize(720, 1280), const Size(720, 1280));
     });
 
     test('磨砂源码：没有 compose 降采样，仍保留 BackdropFilter 兜底', () {

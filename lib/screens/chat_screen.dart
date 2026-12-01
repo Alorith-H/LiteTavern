@@ -504,7 +504,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   /// 首帧先把上次 / 默认背景解码起来。
   ///
   /// 打包场景图无 context 立即开始解码（library 优先），不等到 post-frame；
-  /// 普通 `Image` 的 ImageCache 预热仍放在第一帧之后，作为额外兜底。
+  /// 用户上传图按稳定 sourceKey 做长边受限解码 + 预模糊；普通 `Image` 的
+  /// ImageCache 预热仍放在第一帧之后，作为额外兜底。
   void _warmChatBackground() {
     final asset = _initialBackground.bundledAsset;
     if (asset != null && asset.trim().isNotEmpty) {
@@ -512,6 +513,16 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         await ChatBackgroundCache.instance.decodeAsset(asset);
         if (mounted) setState(() {});
       }());
+    } else {
+      final provider = _initialBackground.provider;
+      final sourceKey = _initialBackground.sourceKey.trim();
+      if (provider is MemoryImage && sourceKey.isNotEmpty) {
+        final bytes = provider.bytes;
+        unawaited(() async {
+          await ChatBackgroundCache.instance.decodeBytes(sourceKey, bytes);
+          if (mounted) setState(() {});
+        }());
+      }
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -764,6 +775,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// 背景 provider 先 precache 再换，避免绑定 / 切换主题时闪一帧空白。
+  ///
+  /// 用户上传图额外按 sourceKey 预解码 + 预模糊；失败只退化为实时
+  /// BackdropFilter，不阻塞主题生效。
   Future<ChatBackground?> _resolveChatBackground(
     CustomTheme? theme,
     Map<String, String> assets,
@@ -775,6 +789,19 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       assets: assets,
     );
     final provider = background?.provider;
+    final bundled = (background?.bundledAsset ?? '').trim();
+    final sourceKey = (background?.sourceKey ?? '').trim();
+    if (bundled.isEmpty && sourceKey.isNotEmpty && provider is MemoryImage) {
+      try {
+        await ChatBackgroundCache.instance.decodeBytes(
+          sourceKey,
+          provider.bytes,
+        );
+      } catch (_) {
+        // 解码失败仍让主题生效，磨砂带继续走实时模糊。
+      }
+    }
+    if (!mounted) return background;
     if (provider != null && provider != _initialBackground.provider) {
       try {
         await precacheImage(provider, context);

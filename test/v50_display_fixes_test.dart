@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -753,6 +754,52 @@ void main() {
       expect(FrostedChromeBand.fadeLength, 96);
     });
 
+    testWidgets('用户上传的 sourceKey 预模糊副本同样让磨砂带免建 BackdropFilter', (tester) async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      const sourceKey = 'user_theme||background.png';
+      final blurred = await _makeImage();
+      cache.pinBlurredForTest(sourceKey, blurred);
+      final background = ChatBackground(
+        provider: MemoryImage(Uint8List.fromList(<int>[1, 2, 3])),
+        sourceKey: sourceKey,
+      );
+      final scene = cache.blurredImageForBackground(background);
+      expect(scene, same(blurred));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Stack(
+            children: [
+              FrostedChromeBand(
+                top: 0,
+                height: 120,
+                frostedScene: scene,
+                screenSize: const Size(400, 800),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withValues(alpha: 0.2),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+
+      expect(find.byType(BackdropFilter), findsNothing);
+      expect(find.byType(RawImage), findsOneWidget);
+      expect(
+        tester.widget<RawImage>(find.byType(RawImage)).image,
+        same(blurred),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      cache.clear();
+    });
+
     test('霜面带 fadeLength 拉到 96dp，顶 / 底方向 alpha 正确', () {
       expect(FrostedChromeBand.fadeLength, 96);
       expect(FrostedChromeBand.fadeLength, greaterThan(24));
@@ -1154,6 +1201,206 @@ void main() {
       expect(ChatBackgroundCache.blurredSigma, FrostedChromeMaterial.blurSigma);
       expect(ChatBackgroundCache.blurredDownsample, 0.5);
     });
+
+    test('scaledSize 网格：长边封顶、不放大、保持比例', () {
+      const cap = ChatBackgroundCache.maxLongEdge;
+      expect(cap, 1280);
+      final cases = <(int, int, double, double)>[
+        (100, 100, 100, 100),
+        (720, 1280, 720, 1280),
+        (1280, 720, 1280, 720),
+        (1280, 1280, 1280, 1280),
+        (1280, 3000, 546, 1280),
+        (1281, 720, 1280, 719),
+        (1920, 1080, 1280, 720),
+        (1080, 1920, 720, 1280),
+        (4000, 3000, 1280, 960),
+        (3000, 4000, 960, 1280),
+        (4000, 4000, 1280, 1280),
+        (1, 5000, 1, 1280),
+      ];
+      for (final (width, height, expectedWidth, expectedHeight) in cases) {
+        final size = ChatBackgroundCache.scaledSize(width, height);
+        expect(
+          size,
+          Size(expectedWidth, expectedHeight),
+          reason: '$width×$height',
+        );
+      }
+      expect(
+        ChatBackgroundCache.scaledSize(400, 200, maxLongEdge: 100),
+        const Size(100, 50),
+      );
+      expect(
+        ChatBackgroundCache.scaledSize(200, 400, maxLongEdge: 100),
+        const Size(50, 100),
+      );
+      expect(ChatBackgroundCache.scaledSize(0, 100), Size.zero);
+      expect(ChatBackgroundCache.scaledSize(100, -1), Size.zero);
+
+      for (final width in <int>[1, 2, 17, 720, 1279, 1280, 1281, 3000, 4000]) {
+        for (final height in <int>[
+          1,
+          2,
+          17,
+          720,
+          1279,
+          1280,
+          1281,
+          3000,
+          4000,
+        ]) {
+          final size = ChatBackgroundCache.scaledSize(width, height);
+          final longIn = width > height ? width : height;
+          final shortIn = width > height ? height : width;
+          final reason = '$width×$height -> $size';
+          expect(size.width, greaterThanOrEqualTo(1), reason: reason);
+          expect(size.height, greaterThanOrEqualTo(1), reason: reason);
+          expect(size.longestSide, lessThanOrEqualTo(cap), reason: reason);
+          if (longIn <= cap) {
+            expect(
+              size,
+              Size(width.toDouble(), height.toDouble()),
+              reason: reason,
+            );
+          } else {
+            expect(size.longestSide, cap, reason: reason);
+          }
+          // 短边就是等比缩放后四舍五入的结果（至少 1），不会额外变形。
+          final expectedShort = longIn <= cap
+              ? shortIn
+              : (shortIn * cap / longIn).round().clamp(1, cap);
+          expect(size.shortestSide, expectedShort.toDouble(), reason: reason);
+        }
+      }
+    });
+
+    test('用户上传按 sourceKey 读出原图 / 预模糊副本', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      const sourceKey = 'user_theme||background.png';
+      final sharp = await _makeImage();
+      final blurred = await _makeImage();
+      cache.pinDecodedForTest(sourceKey, sharp);
+      cache.pinBlurredForTest(sourceKey, blurred);
+      final background = ChatBackground(
+        provider: MemoryImage(Uint8List.fromList(<int>[1, 2, 3])),
+        sourceKey: sourceKey,
+      );
+
+      expect(background.bundledAsset, isNull);
+      expect(cache.decodedImageForBackground(background), same(sharp));
+      expect(cache.blurredImageForBackground(background), same(blurred));
+
+      // 纯 CSS（有 active 但没有图片 provider / key）仍然没有像素可裁。
+      const cssOnly = ChatBackground(provider: null);
+      expect(cache.decodedImageForBackground(cssOnly), isNull);
+      expect(cache.blurredImageForBackground(cssOnly), isNull);
+      // resolveForChat 即使给 CSS-only 主题生成了 sourceKey，只要没有
+      // 图片 provider 也不能误用缓存里的同名 key。
+      const cssOnlyWithKey = ChatBackground(
+        provider: null,
+        sourceKey: 'css_theme||background.css',
+      );
+      expect(cache.decodedImageForBackground(cssOnlyWithKey), isNull);
+      expect(cache.blurredImageForBackground(cssOnlyWithKey), isNull);
+      // 显式无背景同样不走缓存。
+      expect(
+        cache.decodedImageForBackground(
+          ChatBackground(provider: MemoryImage(Uint8List(0)), active: false),
+        ),
+        isNull,
+      );
+
+      cache.clear();
+      expect(cache.decodedImageForBackground(background), isNull);
+      expect(cache.blurredImageForBackground(background), isNull);
+    });
+
+    test('用户图 LRU 只淘汰最早用户 key，内置资源不受影响', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      const bundled = ChatBackgroundCache.defaultBundledAsset;
+      final bundledImage = await _makeImage();
+      cache.pinDecodedForTest(bundled, bundledImage);
+
+      final firstSharp = await _makeImage();
+      final firstBlurred = await _makeImage();
+      cache.pinDecodedForTest('user_0||bg.png', firstSharp);
+      cache.pinBlurredForTest('user_0||bg.png', firstBlurred);
+      for (var i = 1; i <= ChatBackgroundCache.maxUserPinnedKeys; i++) {
+        cache.pinDecodedForTest('user_$i||bg.png', await _makeImage());
+        cache.pinBlurredForTest('user_$i||bg.png', await _makeImage());
+      }
+
+      expect(ChatBackgroundCache.maxUserPinnedKeys, 8);
+      expect(cache.decodedImageFor('user_0||bg.png'), isNull);
+      expect(cache.blurredImageFor('user_0||bg.png'), isNull);
+      expect(firstSharp.debugDisposed, isTrue);
+      expect(firstBlurred.debugDisposed, isTrue);
+      expect(
+        cache.decodedImageFor(
+          'user_${ChatBackgroundCache.maxUserPinnedKeys}'
+          '||bg.png',
+        ),
+        isNotNull,
+      );
+      expect(cache.decodedImageFor(bundled), same(bundledImage));
+
+      cache.clear();
+      expect(cache.decodedImageFor(bundled), isNull);
+    });
+
+    test('assetDecodeEnabled=false 时 decodeBytes 直接返回 null', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      final previous = ChatBackgroundCache.assetDecodeEnabled;
+      ChatBackgroundCache.assetDecodeEnabled = false;
+      try {
+        final result = await cache
+            .decodeBytes(
+              'user_off||bg.png',
+              Uint8List.fromList(<int>[0x89, 0x50, 0x4E, 0x47]),
+            )
+            .timeout(const Duration(seconds: 2));
+        expect(result, isNull);
+        expect(cache.decodedImageFor('user_off||bg.png'), isNull);
+      } finally {
+        ChatBackgroundCache.assetDecodeEnabled = previous;
+      }
+    });
+
+    test('decodeBytes 按文件头把长边压到 1280 并 pin 预模糊', () async {
+      final cache = ChatBackgroundCache.instance;
+      cache.clear();
+      final previous = ChatBackgroundCache.assetDecodeEnabled;
+      ChatBackgroundCache.assetDecodeEnabled = true;
+      try {
+        final source = await _makeImage(width: 2000, height: 100);
+        final data = await source.toByteData(format: ui.ImageByteFormat.png);
+        source.dispose();
+        expect(data, isNotNull);
+        const key = 'user_cap||wide.png';
+        final decoded = await cache
+            .decodeBytes(
+              key,
+              data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes),
+            )
+            .timeout(const Duration(seconds: 20));
+        expect(decoded, isNotNull);
+        expect(decoded!.width, 1280);
+        expect(decoded.height, 64);
+        expect(cache.decodedImageFor(key), same(decoded));
+        final blurred = cache.blurredImageFor(key);
+        if (blurred != null) {
+          expect(blurred.width, 640);
+          expect(blurred.height, 32);
+        }
+      } finally {
+        ChatBackgroundCache.assetDecodeEnabled = previous;
+        cache.clear();
+      }
+    });
   });
 
   group('首页入口带聊天名', () {
@@ -1400,15 +1647,15 @@ void main() {
   });
 }
 
-Future<ui.Image> _makeImage() async {
+Future<ui.Image> _makeImage({int width = 8, int height = 8}) async {
   final recorder = ui.PictureRecorder();
   final canvas = ui.Canvas(recorder);
   canvas.drawRect(
-    const Rect.fromLTWH(0, 0, 8, 8),
+    Rect.fromLTWH(0, 0, width.toDouble(), height.toDouble()),
     ui.Paint()..color = const Color(0xFFFF0000),
   );
   final picture = recorder.endRecording();
-  final image = await picture.toImage(8, 8);
+  final image = await picture.toImage(width, height);
   picture.dispose();
   return image;
 }

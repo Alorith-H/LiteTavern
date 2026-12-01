@@ -70,7 +70,23 @@ class ChatBackgroundCache {
 
   static const int _maxChats = 48;
 
+  /// 用户上传壁纸解码后的长边上限。
+  ///
+  /// 内置场景只有 720×1280；相册原图即使文件 ≤ 8MB 也可能有 4000+ 像素。
+  /// 预模糊只需要一张够整窗裁剪的清晰底图，超过这个长边的部分只会多占
+  /// 显存、拉长解码时间。
+  static const int maxLongEdge = 1280;
+
+  /// 用户上传壁纸最多保留多少组「原图 + 预模糊」。
+  ///
+  /// 内置的五张场景图永远不参与淘汰；这里只约束 key 不在
+  /// [bundledAssets] 里的用户图，避免连续预览上传时无限累积位图。
+  static const int maxUserPinnedKeys = 8;
+
   final Map<String, ChatBackground> _lastByChat = <String, ChatBackground>{};
+
+  /// 用户壁纸的 LRU 顺序（最早 pin 的在最前）。内置资源不进来。
+  final List<String> _userKeyOrder = <String>[];
 
   /// 已解码的场景 JPEG：强引用留在单例里，ImageCache 淘汰 / precache
   /// 监听器移除都不会把它丢掉。聊天页背景层优先用这里的 [ui.Image] 画
@@ -105,6 +121,42 @@ class ChatBackgroundCache {
   /// 可能卡住整个 isolate，连 timeout 都跑不了。
   @visibleForTesting
   static bool assetDecodeEnabled = true;
+
+  /// 把 [width]×[height] 等比缩到长边不超过 [maxLongEdge]。
+  ///
+  /// - 非正尺寸视为空图，返回 [Size.zero]；
+  /// - 长边本来就在上限内时原样返回，绝不放大；
+  /// - 超限时按长边 = 上限缩放，两边四舍五入且至少为 1。
+  ///
+  /// 纯函数，不碰缓存 / 编解码器，测试可以直接对网格断言。
+  static Size scaledSize(
+    int width,
+    int height, {
+    num maxLongEdge = ChatBackgroundCache.maxLongEdge,
+  }) {
+    final cap = maxLongEdge.toDouble();
+    if (width <= 0 || height <= 0 || cap <= 0) return Size.zero;
+    final longEdge = math.max(width, height);
+    if (longEdge <= cap) {
+      return Size(width.toDouble(), height.toDouble());
+    }
+    final scale = cap / longEdge;
+    final scaledWidth = math.max(1, (width * scale).round());
+    final scaledHeight = math.max(1, (height * scale).round());
+    return Size(scaledWidth.toDouble(), scaledHeight.toDouble());
+  }
+
+  /// 两个目标尺寸只传长边，让引擎自己按比例算出另一边；没超过上限则不缩放。
+  static ({int? width, int? height}) _decodeTarget(int width, int height) {
+    final scaled = scaledSize(width, height);
+    final targetWidth = scaled.width.round();
+    final targetHeight = scaled.height.round();
+    if (targetWidth >= width && targetHeight >= height) {
+      return (width: null, height: null);
+    }
+    if (width >= height) return (width: targetWidth, height: null);
+    return (width: null, height: targetHeight);
+  }
 
   ChatBackground get defaultBackground => const ChatBackground(
     provider: AssetImage(defaultBundledAsset),
@@ -185,13 +237,18 @@ class ChatBackgroundCache {
     return _decodedImages[key];
   }
 
-  /// 当前背景若绑定的是打包资源，返回它已解码的像素；用户图 / 纯 CSS 返回 null。
+  /// 当前背景的已解码像素：内置资源按 asset 查，用户上传按 [sourceKey] 查；
+  /// 纯 CSS 主题没有 key，返回 null。
   ui.Image? decodedImageForBackground(ChatBackground? background) {
     if (background == null || !background.active) return null;
     final bundled = (background.bundledAsset ?? '').trim();
     if (bundled.isNotEmpty) return decodedImageFor(bundled);
     final provider = background.provider;
     if (provider is AssetImage) return decodedImageFor(provider.assetName);
+    final sourceKey = background.sourceKey.trim();
+    if (sourceKey.isNotEmpty && background.provider != null) {
+      return decodedImageFor(sourceKey);
+    }
     return null;
   }
 
@@ -203,13 +260,18 @@ class ChatBackgroundCache {
     return _blurredImages[key];
   }
 
-  /// 当前背景若绑定的是打包资源，返回预模糊副本；用户图 / 纯 CSS 返回 null。
+  /// 当前背景的预模糊副本：内置资源按 asset 查，用户上传按 [sourceKey] 查；
+  /// 模糊还没做完 / 纯 CSS 时返回 null，调用方继续走实时 BackdropFilter。
   ui.Image? blurredImageForBackground(ChatBackground? background) {
     if (background == null || !background.active) return null;
     final bundled = (background.bundledAsset ?? '').trim();
     if (bundled.isNotEmpty) return blurredImageFor(bundled);
     final provider = background.provider;
     if (provider is AssetImage) return blurredImageFor(provider.assetName);
+    final sourceKey = background.sourceKey.trim();
+    if (sourceKey.isNotEmpty && background.provider != null) {
+      return blurredImageFor(sourceKey);
+    }
     return null;
   }
 
@@ -248,6 +310,243 @@ class ChatBackgroundCache {
     } finally {
       if (identical(_decoding[key], future)) _decoding.remove(key);
     }
+  }
+
+  /// 解码用户上传壁纸的字节并 pin 住长边上限内的原图 + 预模糊副本。
+  ///
+  /// [key] 用 [ChatBackground.sourceKey]（或测试里的等价稳定字符串），
+  /// 与 bundled asset path 共用同一套 decoded / blurred / single-flight /
+  /// clear() 代次规则。字节为空、解码失败或 [assetDecodeEnabled] 为 false
+  /// 时返回 null，让聊天页继续走原来的实时模糊。
+  Future<ui.Image?> decodeBytes(String key, Uint8List bytes) async {
+    final cacheKey = key.trim();
+    if (cacheKey.isEmpty || bytes.isEmpty) return null;
+    if (!assetDecodeEnabled) return null;
+    final cached = _decodedImages[cacheKey];
+    if (cached != null) {
+      _touchUserKey(cacheKey);
+      return cached;
+    }
+    final inFlight = _decoding[cacheKey];
+    if (inFlight != null) return inFlight;
+
+    final generation = _decodeGeneration;
+    final future = _loadAndDecodeBytes(cacheKey, bytes, generation);
+    _decoding[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_decoding[cacheKey], future)) _decoding.remove(cacheKey);
+    }
+  }
+
+  Future<ui.Image?> _loadAndDecodeBytes(
+    String key,
+    Uint8List bytes,
+    int generation,
+  ) async {
+    ui.Codec? codec;
+    ui.Image? image;
+    try {
+      // 先读文件头拿像素尺寸，只把长边交给 codec；这样 4000px 相册图
+      // 不会先完整解出一帧再缩。
+      final headerSize = _imageSizeFromHeader(bytes);
+      int? targetWidth;
+      int? targetHeight;
+      if (headerSize != null && headerSize.width > 0 && headerSize.height > 0) {
+        final target = _decodeTarget(
+          headerSize.width.round(),
+          headerSize.height.round(),
+        );
+        targetWidth = target.width;
+        targetHeight = target.height;
+      }
+      codec = await ui.instantiateImageCodec(
+        bytes,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+      );
+      final frame = await codec.getNextFrame();
+      image = frame.image;
+
+      // 文件头解析失败 / 解析不准时兜底再缩一次；正常情况下目标尺寸已经
+      // 命中，这里不会重复光栅化。
+      final scaled = scaledSize(image.width, image.height);
+      final scaledWidth = scaled.width.round();
+      final scaledHeight = scaled.height.round();
+      if (scaledWidth != image.width || scaledHeight != image.height) {
+        final resized = await _drawScaled(image, scaledWidth, scaledHeight);
+        image.dispose();
+        image = resized;
+      }
+
+      if (generation != _decodeGeneration) {
+        image.dispose();
+        return null;
+      }
+      final previous = _decodedImages[key];
+      if (previous != null && !identical(previous, image)) {
+        previous.dispose();
+      }
+      _decodedImages[key] = image;
+      _touchUserKey(key);
+      final previousBlurred = _blurredImages.remove(key);
+      if (previousBlurred != null) previousBlurred.dispose();
+      try {
+        await _buildBlurred(key, image, generation);
+      } catch (_) {
+        // 没有模糊副本时磨砂带仍走实时 BackdropFilter。
+      }
+      return image;
+    } catch (_) {
+      image?.dispose();
+      return null;
+    } finally {
+      codec?.dispose();
+    }
+  }
+
+  /// 从 PNG / JPEG / WebP / GIF 文件头读像素尺寸；识别不了返回 null。
+  ///
+  /// 只读几十个字节，不必先解出一张全分辨率位图。
+  static Size? _imageSizeFromHeader(Uint8List bytes) {
+    if (bytes.length >= 24 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47 &&
+        bytes[12] == 0x49 && // IHDR
+        bytes[13] == 0x48 &&
+        bytes[14] == 0x44 &&
+        bytes[15] == 0x52) {
+      final width = _readUint32BE(bytes, 16);
+      final height = _readUint32BE(bytes, 20);
+      if (width > 0 && height > 0) {
+        return Size(width.toDouble(), height.toDouble());
+      }
+      return null;
+    }
+    if (bytes.length >= 4 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        !(bytes[2] == 0xFF && bytes[3] == 0xD9)) {
+      return _jpegSize(bytes);
+    }
+    if (bytes.length >= 30 &&
+        _matchesAscii(bytes, 0, 'RIFF') &&
+        _matchesAscii(bytes, 8, 'WEBP')) {
+      return _webpSize(bytes);
+    }
+    if (bytes.length >= 10 &&
+        (_matchesAscii(bytes, 0, 'GIF87a') ||
+            _matchesAscii(bytes, 0, 'GIF89a'))) {
+      // GIF 尺寸是小端 uint16。
+      final width = bytes[6] | (bytes[7] << 8);
+      final height = bytes[8] | (bytes[9] << 8);
+      if (width > 0 && height > 0) {
+        return Size(width.toDouble(), height.toDouble());
+      }
+    }
+    return null;
+  }
+
+  static Size? _jpegSize(Uint8List bytes) {
+    var pos = 2;
+    while (pos + 4 <= bytes.length) {
+      if (bytes[pos] != 0xFF) {
+        pos++;
+        continue;
+      }
+      var marker = bytes[pos + 1];
+      while (marker == 0xFF) {
+        pos++;
+        if (pos + 1 >= bytes.length) return null;
+        marker = bytes[pos + 1];
+      }
+      // 独立标记：SOI / EOI / RSTn / TEM，没有 length 字段。
+      if (marker == 0xD8 ||
+          marker == 0xD9 ||
+          marker == 0x01 ||
+          (marker >= 0xD0 && marker <= 0xD7)) {
+        pos += 2;
+        continue;
+      }
+      // SOF 一定在 SOS 之前；走到扫描数据还没找到尺寸就放弃，避免把
+      // 熵编码里的 0xFF 当成段头。
+      if (marker == 0xDA) return null;
+      if (pos + 4 > bytes.length) return null;
+      final length = (bytes[pos + 2] << 8) | bytes[pos + 3];
+      if (length < 2) return null;
+      final isStartOfFrame =
+          (marker >= 0xC0 && marker <= 0xC3) ||
+          (marker >= 0xC5 && marker <= 0xC7) ||
+          (marker >= 0xC9 && marker <= 0xCB) ||
+          (marker >= 0xCD && marker <= 0xCF);
+      if (isStartOfFrame) {
+        if (pos + 9 > bytes.length) return null;
+        final height = (bytes[pos + 5] << 8) | bytes[pos + 6];
+        final width = (bytes[pos + 7] << 8) | bytes[pos + 8];
+        if (width > 0 && height > 0) {
+          return Size(width.toDouble(), height.toDouble());
+        }
+        return null;
+      }
+      pos += 2 + length;
+    }
+    return null;
+  }
+
+  static Size? _webpSize(Uint8List bytes) {
+    final fourcc = String.fromCharCodes(bytes.sublist(12, 16));
+    if (fourcc == 'VP8X') {
+      if (bytes.length < 30) return null;
+      final width = 1 + bytes[24] + (bytes[25] << 8) + (bytes[26] << 16);
+      final height = 1 + bytes[27] + (bytes[28] << 8) + (bytes[29] << 16);
+      if (width > 0 && height > 0) {
+        return Size(width.toDouble(), height.toDouble());
+      }
+      return null;
+    }
+    if (fourcc == 'VP8 ') {
+      if (bytes.length < 30) return null;
+      if (bytes[23] != 0x9D || bytes[24] != 0x01 || bytes[25] != 0x2A) {
+        return null;
+      }
+      final width = (bytes[26] | (bytes[27] << 8)) & 0x3FFF;
+      final height = (bytes[28] | (bytes[29] << 8)) & 0x3FFF;
+      if (width > 0 && height > 0) {
+        return Size(width.toDouble(), height.toDouble());
+      }
+      return null;
+    }
+    if (fourcc == 'VP8L') {
+      if (bytes.length < 25 || bytes[20] != 0x2F) return null;
+      final b0 = bytes[21];
+      final b1 = bytes[22];
+      final b2 = bytes[23];
+      final b3 = bytes[24];
+      final width = 1 + (((b1 & 0x3F) << 8) | b0);
+      final height = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6));
+      if (width > 0 && height > 0) {
+        return Size(width.toDouble(), height.toDouble());
+      }
+    }
+    return null;
+  }
+
+  static int _readUint32BE(Uint8List bytes, int offset) {
+    return (bytes[offset] << 24) |
+        (bytes[offset + 1] << 16) |
+        (bytes[offset + 2] << 8) |
+        bytes[offset + 3];
+  }
+
+  static bool _matchesAscii(Uint8List bytes, int offset, String value) {
+    if (offset + value.length > bytes.length) return false;
+    for (var i = 0; i < value.length; i++) {
+      if (bytes[offset + i] != value.codeUnitAt(i)) return false;
+    }
+    return true;
   }
 
   Future<ui.Image?> _loadAndDecodeImage(String asset, int generation) async {
@@ -400,6 +699,7 @@ class ChatBackgroundCache {
       previous.dispose();
     }
     _decodedImages[key] = image;
+    _touchUserKey(key);
     final previousBlurred = _blurredImages.remove(key);
     if (previousBlurred != null) previousBlurred.dispose();
     if (blur) {
@@ -417,6 +717,7 @@ class ChatBackgroundCache {
       previous.dispose();
     }
     _blurredImages[key] = image;
+    _touchUserKey(key);
   }
 
   @visibleForTesting
@@ -432,7 +733,29 @@ class ChatBackgroundCache {
     }
     _blurredImages.clear();
     _decoding.clear();
+    _userKeyOrder.clear();
     _decodingAll = null;
+  }
+
+  bool _isBundledKey(String key) => bundledAssets.contains(key);
+
+  /// 用户图 pin 后进入 LRU 尾部；超过上限时只淘汰最早的用户 key。
+  /// 内置五张场景图永远不进这个队列。
+  void _touchUserKey(String key) {
+    if (key.isEmpty || _isBundledKey(key)) return;
+    _userKeyOrder.remove(key);
+    _userKeyOrder.add(key);
+    while (_userKeyOrder.length > maxUserPinnedKeys) {
+      _evictKey(_userKeyOrder.removeAt(0));
+    }
+  }
+
+  void _evictKey(String key) {
+    final decoded = _decodedImages.remove(key);
+    decoded?.dispose();
+    final blurred = _blurredImages.remove(key);
+    blurred?.dispose();
+    _decoding.remove(key);
   }
 
   void _remember(String convId, ChatBackground background) {
