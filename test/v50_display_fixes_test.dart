@@ -505,17 +505,29 @@ void main() {
       expect(fallback, isNot(ThemeData.light().scaffoldBackgroundColor));
     });
 
-    test('AR 开 + 首帧有背景：聊天路由 opaque 且零时长无淡入', () {
+    test('AR 开 + 首帧有背景：聊天路由 opaque 且 300ms 不透明滑入', () {
       final route = buildChatRoute<void>(
         builder: (_) => const SizedBox.shrink(),
         convId: 'chat-route',
         advancedRenderingEnabled: true,
       );
       expect(route, isA<PageRouteBuilder<void>>());
+      expect(kChatOpaqueSlideDuration, const Duration(milliseconds: 300));
       final pageRoute = route as PageRoute<void>;
       expect(pageRoute.opaque, isTrue);
-      expect(pageRoute.transitionDuration, Duration.zero);
-      expect(pageRoute.reverseTransitionDuration, Duration.zero);
+      expect(pageRoute.transitionDuration, kChatOpaqueSlideDuration);
+      expect(pageRoute.transitionDuration, isNot(Duration.zero));
+      expect(pageRoute.reverseTransitionDuration, kChatOpaqueSlideDuration);
+      expect(pageRoute.reverseTransitionDuration, isNot(Duration.zero));
+
+      final source = File('lib/screens/chat_page_route.dart')
+          .readAsStringSync();
+      expect(source, contains('SlideTransition'));
+      expect(source, contains('Curves.fastOutSlowIn'));
+      expect(source, isNot(contains('FadeTransition')));
+      expect(source, isNot(contains('AnimatedOpacity')));
+      expect(source, isNot(contains('Opacity(')));
+      expect(source, isNot(contains('Tween<double>')));
     });
 
     test('AR 关 / 记住无背景：回退 MaterialPageRoute', () {
