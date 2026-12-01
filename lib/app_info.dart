@@ -20,8 +20,65 @@ class AppInfo {
 
   static const MethodChannel _channel = MethodChannel('litetavern/app_info');
 
+  /// 已知的 Android ABI 标识（长的在前，检测时不会让 `x86` 命中 `x86_64`）。
+  static const List<String> apkAbiTokens = <String>[
+    'arm64-v8a',
+    'armeabi-v7a',
+    'x86_64',
+    'x86',
+  ];
+
+  /// 读不到设备架构时的保守默认，与官网下载默认一致。
+  static const String defaultApkAbi = 'arm64-v8a';
+
+  static String? _preferredApkAbiCache;
+  static String? _preferredApkAbiOverride;
+
   /// 当前安装包的版号；未读取成功时等于 [kAppVersion]。
   static String get installedVersion => _installedVersion;
+
+  /// 当前设备优先的 APK 分包架构。
+  ///
+  /// 取 `Build.SUPPORTED_ABIS` 里第一个已知的 ABI；平台通道缺失、为空或
+  /// 抛错时回落到 [defaultApkAbi]。结果会缓存，避免每次检查更新都过通道。
+  static Future<String> preferredApkAbi() async {
+    final override = _preferredApkAbiOverride;
+    if (override != null) return override;
+    final cached = _preferredApkAbiCache;
+    if (cached != null) return cached;
+
+    var resolved = defaultApkAbi;
+    try {
+      final abis = await _channel.invokeListMethod<String>('getSupportedAbis');
+      if (abis != null) {
+        for (final raw in abis) {
+          final abi = raw.trim().toLowerCase();
+          if (apkAbiTokens.contains(abi)) {
+            resolved = abi;
+            break;
+          }
+        }
+      }
+    } catch (_) {
+      // MissingPluginException / PlatformException / 非 Android：用默认。
+    }
+    _preferredApkAbiCache = resolved;
+    return resolved;
+  }
+
+  /// 测试注入设备 ABI；传 null 清掉注入并重置缓存。
+  @visibleForTesting
+  static void setPreferredApkAbiForTest(String? abi) {
+    final trimmed = abi?.trim().toLowerCase() ?? '';
+    _preferredApkAbiOverride = trimmed.isEmpty ? null : trimmed;
+    _preferredApkAbiCache = null;
+  }
+
+  @visibleForTesting
+  static void resetPreferredApkAbiForTest() {
+    _preferredApkAbiOverride = null;
+    _preferredApkAbiCache = null;
+  }
 
   /// 从 Android 安装包读取 `versionName`。
   ///

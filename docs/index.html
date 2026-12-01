@@ -38,6 +38,15 @@ section.content{padding:105px 0;border-bottom:1px solid var(--line)}.section-hea
 .endcap .dl-sources a{border-color:color-mix(in srgb,var(--bg),transparent 72%)}
 .endcap .dl-sources a:hover{color:var(--bg);border-color:var(--bg)}
 .dl-note{font-size:10px;line-height:1.9;color:var(--muted);max-width:330px}
+.abi-picker{margin-top:8px;font-size:10px;line-height:1.8;color:var(--muted);max-width:420px}
+.abi-picker b{font-weight:600;color:var(--ink)}
+.abi-choices{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.abi-choices button{font:9px "DM Mono",monospace;letter-spacing:.06em;border:1px solid var(--line);background:transparent;color:var(--muted);padding:6px 8px;cursor:pointer}
+.abi-choices button[aria-pressed=true]{color:var(--accent);border-color:var(--accent)}
+.endcap .abi-picker{color:color-mix(in srgb,var(--bg),transparent 30%)}
+.endcap .abi-picker b{color:var(--bg)}
+.endcap .abi-choices button{border-color:color-mix(in srgb,var(--bg),transparent 72%);color:color-mix(in srgb,var(--bg),transparent 30%)}
+.endcap .abi-choices button[aria-pressed=true]{color:var(--bg);border-color:var(--bg)}
 .dl-toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,18px);opacity:0;pointer-events:none;background:var(--ink);color:var(--bg);font-size:12px;line-height:1.6;padding:11px 16px;z-index:60;transition:opacity .25s,transform .25s;max-width:calc(100% - 32px);text-align:center}
 .dl-toast.show{opacity:1;transform:translate(-50%,0)}
 @media(max-width:850px){.wrap{width:min(100% - 40px,1240px)}.links{display:none}.hero-grid{grid-template-columns:1fr;gap:30px}.hero-aside{margin:0 0 0 14%;max-width:500px}.hero-visual{margin-top:40px}.section-head,.faq-layout{grid-template-columns:1fr;gap:18px}.features{grid-template-columns:repeat(2,1fr)}}
@@ -55,7 +64,7 @@ section.content{padding:105px 0;border-bottom:1px solid var(--line)}.section-hea
 <section class="hero"><div class="wrap">
 <div class="hero-top"><div class="eyebrow">01 — A QUIET PLACE FOR STORIES</div><div class="edition" id="edition">ANDROID APP / OPEN SOURCE / v0.47.0</div></div>
 <div class="hero-grid"><h1><span>Stories,</span><span class="indent">on your</span><span class="accent">own terms.</span></h1>
-<aside class="hero-aside"><div class="eyebrow">MEET LITETAVERN</div><div class="lead">给角色与故事，一个安静的地方。</div><p>轻酒馆是一个开源的 Android 角色聊天应用。接上你自己的模型，导入喜欢的角色卡，聊天记录只留在手机上。</p><div class="hero-links"><a class="button" href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl>下载 LiteTavern <span>↓</span></a><a class="button outline" href="#features">探索功能 ↓</a></div><p class="dl-note" style="margin-top:14px">直接下 APK，不跳转页面。国内网络会先测速，从 GitHub 直连和几个加速镜像里挑最快的那个。</p><div class="hero-dev" id="dev-dl-hero" hidden><a class="button outline" href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev>下载测试版（dev）</a><p class="dl-note">比正式版新，功能还在改。下载前同样会先测速，挑最快的源。</p></div></aside></div>
+<aside class="hero-aside"><div class="eyebrow">MEET LITETAVERN</div><div class="lead">给角色与故事，一个安静的地方。</div><p>轻酒馆是一个开源的 Android 角色聊天应用。接上你自己的模型，导入喜欢的角色卡，聊天记录只留在手机上。</p><div class="hero-links"><a class="button" href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl>下载 LiteTavern <span>↓</span></a><a class="button outline" href="#features">探索功能 ↓</a></div><p class="dl-note" style="margin-top:14px">直接下 APK，不跳转页面。会按手机架构挑选安装包，国内网络会先测速，从 GitHub 直连和几个加速镜像里挑最快的那个。</p><div class="abi-picker" data-abi-picker><div>当前架构：<b data-abi-label>64 位 ARM（arm64-v8a）</b>。装错架构将无法安装，可手动改选。</div><div class="abi-choices"><button type="button" data-abi-set="arm64-v8a" aria-pressed="true">64 位 ARM</button><button type="button" data-abi-set="armeabi-v7a" aria-pressed="false">32 位 ARM</button><button type="button" data-abi-set="x86_64" aria-pressed="false">64 位 x86</button></div></div><div class="hero-dev" id="dev-dl-hero" hidden><a class="button outline" href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev>下载测试版（dev）</a><p class="dl-note">比正式版新，功能还在改。下载前同样会先测速，挑最快的源。</p></div></aside></div>
 <div class="hero-visual reveal"><div class="visual-main"><div class="visual-caption">LITETAVERN / FIELD NOTES 001</div><div class="visual-quote">不必赶路。<br>故事可以慢慢发生。<small>A SPACE THAT BELONGS TO YOU.</small></div></div>
 <div class="visual-side"><div class="side-top"><span>APP PREVIEW</span><span>01 / 03</span></div><div class="phone-ui"><div class="phone-head"><span>9:41</span><span>◦ ◦ ▰</span></div><div class="phone-name">‹　林间来信　　⋯</div><div class="msg">今天的风很轻，适合走一段没有目的地的路。</div><div class="msg you">那就走慢一点。</div><div class="msg">好。等云影移过屋檐，我们再决定去哪。</div><div class="phone-input">写下你的回复…　　↗</div></div><div class="side-bottom"><span>CHAT / FICTION</span><span>DESIGNED FOR ANDROID</span></div></div></div>
 </div></section>
@@ -82,9 +91,9 @@ section.content{padding:105px 0;border-bottom:1px solid var(--line)}.section-hea
 <div class="faq-item"><button class="faq-q"><span>可以导入其他酒馆的角色卡吗？</span><span>＋</span></button><div class="faq-a">可以导入 SillyTavern 的常见格式，比如 PNG、JSON、CHARX；世界书、预设、正则和聊天记录也做了兼容。带扩展脚本的角色卡会提示可能不完整，建议先留一份原文件。</div></div>
 <div class="faq-item"><button class="faq-q"><span>换手机后怎么迁移？</span><span>＋</span></button><div class="faq-a">用「备份与恢复」把整库导出成一个 zip，在新设备上选择要恢复的内容（角色、会话、世界书、分组、设置）即可。备份里可能含 API 密钥，请自己收好。</div></div>
 <div class="faq-item"><button class="faq-q"><span>更新下载很慢，甚至装不上怎么办？</span><span>＋</span></button><div class="faq-a">应用内更新会先测速，在 GitHub 和几个加速镜像之间自动挑最快的，还支持断点续传；第一次安装时按提示打开「允许安装未知应用」就行了。也可以在「设置 → 帮助与关于 → 更新下载源」里填自己的加速地址。<br><br>网页这边同理：点下载按钮会先测速再挑源，下不动就换下一个；页面底部也列了每个源，可以自己点。</div></div>
-<div class="faq-item"><button class="faq-q"><span>在哪里下载最新版？</span><span>＋</span></button><div class="faq-a">点页面上的下载按钮就可以了，会直接开始下载 APK，不用先打开 GitHub 页面。<br><br>想手动选源的话：<br>· <a href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="github" style="color:var(--accent)">GitHub 直连</a><br>· <a href="https://ghfast.top/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghfast" style="color:var(--accent)">加速镜像 ghfast</a><br>· <a href="https://gh-proxy.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxy" style="color:var(--accent)">加速镜像 gh-proxy</a><br>· <a href="https://ghproxy.imciel.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="imciel" style="color:var(--accent)">加速镜像 ghproxy.imciel</a><br>· <a href="https://ghproxy.net/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxynet" style="color:var(--accent)">加速镜像 ghproxy.net</a><br><br>历史版本和更新说明在 <a href="https://github.com/Alorith-H/LiteTavern/releases" style="color:var(--accent)">Releases 页面</a>；加速镜像属于第三方服务，偶尔会失效，失效就换一个。<br><br>正式版是 v0.47.0。想用更新的功能，可以下测试版（dev）：点「下载测试版」也会先测速再挑源，五个加速镜像和正式版相同。测试版在 GitHub 上标为 Pre-release，不设成 Latest，也不会替换正式版。</div></div>
+<div class="faq-item"><button class="faq-q"><span>在哪里下载最新版？</span><span>＋</span></button><div class="faq-a">点页面上的下载按钮就可以了，会直接开始下载 APK，不用先打开 GitHub 页面。<br><br>想手动选源的话：<br>· <a href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="github" style="color:var(--accent)">GitHub 直连</a><br>· <a href="https://ghfast.top/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghfast" style="color:var(--accent)">加速镜像 ghfast</a><br>· <a href="https://gh-proxy.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxy" style="color:var(--accent)">加速镜像 gh-proxy</a><br>· <a href="https://ghproxy.imciel.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="imciel" style="color:var(--accent)">加速镜像 ghproxy.imciel</a><br>· <a href="https://ghproxy.net/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxynet" style="color:var(--accent)">加速镜像 ghproxy.net</a><br><br>安装包已按手机架构分成 64 位 ARM、32 位 ARM 和 64 位 x86 三个；页面会自动判断，也可在下载按钮旁手动改选。如果某个版本只有一个合并包，会自动下载那个。<br><br>历史版本和更新说明在 <a href="https://github.com/Alorith-H/LiteTavern/releases" style="color:var(--accent)">Releases 页面</a>；加速镜像属于第三方服务，偶尔会失效，失效就换一个。<br><br>正式版是 v0.47.0。想用更新的功能，可以下测试版（dev）：点「下载测试版」也会先测速再挑源，五个加速镜像和正式版相同。测试版在 GitHub 上标为 Pre-release，不设成 Latest，也不会替换正式版。</div></div>
 </div></div></section>
-<section class="endcap"><div class="wrap endcap-inner reveal"><div><div class="eyebrow">YOUR STORY STARTS HERE</div><h2>A quieter space.<br>A world of stories.</h2><p>轻酒馆 LiteTavern · Android · 开源 · <span id="foot-version">v0.47.0</span></p></div><div class="dl-cta"><a class="button" href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl>下载 LiteTavern ↓</a><div class="dl-sources"><a href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="github">GITHUB 直连</a><a href="https://ghfast.top/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghfast">GHFAST</a><a href="https://gh-proxy.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxy">GH-PROXY</a><a href="https://ghproxy.imciel.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="imciel">IMCIEL</a><a href="https://ghproxy.net/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxynet">GHPROXY.NET</a></div><div class="dl-dev" id="dev-dl-end" hidden><a class="button outline" href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev>下载测试版（dev）</a><div class="dl-sources"><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="github">GITHUB 直连</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghfast">GHFAST</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghproxy">GH-PROXY</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="imciel">IMCIEL</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghproxynet">GHPROXY.NET</a></div></div></div></div></section>
+<section class="endcap"><div class="wrap endcap-inner reveal"><div><div class="eyebrow">YOUR STORY STARTS HERE</div><h2>A quieter space.<br>A world of stories.</h2><p>轻酒馆 LiteTavern · Android · 开源 · <span id="foot-version">v0.47.0</span></p></div><div class="dl-cta"><a class="button" href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl>下载 LiteTavern ↓</a><div class="dl-sources"><a href="https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="github">GITHUB 直连</a><a href="https://ghfast.top/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghfast">GHFAST</a><a href="https://gh-proxy.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxy">GH-PROXY</a><a href="https://ghproxy.imciel.com/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="imciel">IMCIEL</a><a href="https://ghproxy.net/https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk" data-dl-src="ghproxynet">GHPROXY.NET</a></div><div class="abi-picker" data-abi-picker><div>当前架构：<b data-abi-label>64 位 ARM（arm64-v8a）</b>。装错架构将无法安装，可手动改选。</div><div class="abi-choices"><button type="button" data-abi-set="arm64-v8a" aria-pressed="true">64 位 ARM</button><button type="button" data-abi-set="armeabi-v7a" aria-pressed="false">32 位 ARM</button><button type="button" data-abi-set="x86_64" aria-pressed="false">64 位 x86</button></div></div><div class="dl-dev" id="dev-dl-end" hidden><a class="button outline" href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev>下载测试版（dev）</a><div class="dl-sources"><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="github">GITHUB 直连</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghfast">GHFAST</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghproxy">GH-PROXY</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="imciel">IMCIEL</a><a href="https://github.com/Alorith-H/LiteTavern/releases" data-dl-dev-src="ghproxynet">GHPROXY.NET</a></div></div></div></div></section>
 </main>
 <footer class="footer"><div class="wrap footer-inner"><span>© LiteTavern / Alorith · MIT License</span><span><a href="https://github.com/Alorith-H/LiteTavern">GitHub Repository ↗</a></span><span>Independent project · Open source</span></div></footer>
 <div class="dl-toast" id="dl-toast" role="status" aria-live="polite"></div>
@@ -101,15 +110,78 @@ applyTheme();themeBtn.addEventListener('click',()=>{root.dataset.theme=root.data
 document.querySelectorAll('.faq-q').forEach(btn=>btn.addEventListener('click',()=>btn.parentElement.classList.toggle('open')));
 const io=new IntersectionObserver(items=>items.forEach(item=>{if(item.isIntersecting){item.target.classList.add('in');io.unobserve(item.target)}}),{threshold:.12});
 document.querySelectorAll('.reveal').forEach(el=>io.observe(el));
-fetch('https://api.github.com/repos/Alorith-H/LiteTavern/releases/latest').then(r=>r.ok?r.json():null).then(d=>{
-  if(!d||!d.tag_name)return;
-  const v=String(d.tag_name).replace(/^v/,'');
-  const ed=document.getElementById('edition');if(ed)ed.textContent='ANDROID APP / OPEN SOURCE / v'+v;
-  const fv=document.getElementById('foot-version');if(fv)fv.textContent='v'+v;
-}).catch(()=>{});
+/* ---------- 架构探测 + APK 选择（纯函数，可供页面外脚本核对） ---------- */
+const LT_ABIS=[
+  {id:'arm64-v8a',label:'64 位 ARM'},
+  {id:'armeabi-v7a',label:'32 位 ARM'},
+  {id:'x86_64',label:'64 位 x86'}
+];
+const LT_DEFAULT_ABI='arm64-v8a';
+const LT_ABI_TOKENS=['arm64-v8a','armeabi-v7a','x86_64','x86'];
+const LT_FAT_LATEST='https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk';
+function ltAbiTokenRe(abi){
+  return new RegExp('(?:^|[^a-z0-9])'+String(abi).replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'(?:[^a-z0-9]|$)','i');
+}
+function ltAssetHasAbi(name,abi){return ltAbiTokenRe(abi).test(String(name||''))}
+function ltIsFatApk(name){
+  const n=String(name||'');
+  if(!/\.apk$/i.test(n))return false;
+  return !LT_ABI_TOKENS.some(a=>ltAssetHasAbi(n,a));
+}
+function ltPickApkAsset(assets,abi){
+  const list=(assets||[]).filter(x=>x&&/\.apk$/i.test(x.name||'')&&x.browser_download_url);
+  if(!list.length)return null;
+  const preferred=String(abi||'').toLowerCase();
+  if(preferred){
+    const hit=list.find(x=>ltAssetHasAbi(x.name,preferred));
+    if(hit)return hit;
+  }
+  const fats=list.filter(x=>ltIsFatApk(x.name));
+  const exact=fats.find(x=>String(x.name).toLowerCase()==='app-release.apk');
+  if(exact)return exact;
+  const named=fats.find(x=>/^LiteTavern-[\d.]+(\.apk)$/i.test(String(x.name||'')));
+  if(named)return named;
+  return fats[0]||null;
+}
+function ltPickApkUrl(assets,abi){
+  const hit=ltPickApkAsset(assets,abi);
+  return hit?hit.browser_download_url:null;
+}
+function ltMapArchitecture(opts){
+  const architecture=String((opts&&opts.architecture)||'').toLowerCase();
+  const bitness=String((opts&&opts.bitness)||'');
+  const ua=String((opts&&opts.ua)||'');
+  const arch64=bitness==='64'||/64/.test(architecture)||architecture==='arm64'||architecture==='aarch64'||architecture==='x86_64'||architecture==='x64'||architecture==='amd64';
+  const arch32=bitness==='32'||architecture==='x86'||architecture==='ia32'||architecture==='i386'||architecture==='i686';
+  const isArm=/arm|aarch/.test(architecture);
+  const isX86=/x86|amd64|ia32|i686|i386|x64/.test(architecture)&&!/arm|aarch/.test(architecture);
+  if(isArm&&(arch64||bitness==='64'))return 'arm64-v8a';
+  if(isArm&&(arch32||bitness==='32'||!arch64))return 'armeabi-v7a';
+  if(isX86&&(arch64||bitness==='64'||/x86_64|amd64|x64/.test(architecture)))return 'x86_64';
+  if(isX86)return 'x86_64';
+  if(!architecture){
+    if(/aarch64|arm64|armv8/i.test(ua))return 'arm64-v8a';
+    if(/armeabi-v7a|armv7l|armv7/i.test(ua))return 'armeabi-v7a';
+    if(/(\barm;)/i.test(ua)&&!/arm64|aarch64|armv8/i.test(ua))return 'armeabi-v7a';
+    if(/x86_64|amd64|Win64|(?:^|[^\w])x64(?:[^\w]|$)/i.test(ua))return 'x86_64';
+    if(/\b(?:i686|i386)\b/i.test(ua))return 'x86_64';
+  }
+  return LT_DEFAULT_ABI;
+}
+async function ltDetectArchitecture(){
+  let architecture='',bitness='';
+  try{
+    if(navigator.userAgentData&&typeof navigator.userAgentData.getHighEntropyValues==='function'){
+      const v=await navigator.userAgentData.getHighEntropyValues(['architecture','bitness']);
+      architecture=v&&v.architecture||'';
+      bitness=v&&v.bitness||'';
+    }
+  }catch(e){}
+  return ltMapArchitecture({architecture,bitness,ua:navigator.userAgent||''});
+}
 
 /* ---------- 直接下载 APK + 多源自动测速 ---------- */
-const DL_FILE='https://github.com/Alorith-H/LiteTavern/releases/latest/download/app-release.apk';
+let DL_FILE=LT_FAT_LATEST;
 const DL_SOURCES=[
   {id:'github',label:'GitHub 直连',prefix:''},
   {id:'ghfast',label:'加速镜像 · ghfast',prefix:'https://ghfast.top/'},
@@ -125,6 +197,14 @@ function dlSay(msg,ms){
   clearTimeout(dlToastTimer);
   dlToastTimer=setTimeout(()=>dlToast.classList.remove('show'),ms||5000);
 }
+function dlBindFormal(url){
+  DL_FILE=url||LT_FAT_LATEST;
+  document.querySelectorAll('[data-dl]').forEach(el=>{el.href=DL_FILE});
+  document.querySelectorAll('[data-dl-src]').forEach(el=>{
+    const src=DL_SOURCES.find(s=>s.id===el.dataset.dlSrc);
+    if(src)el.href=(src.prefix||'')+DL_FILE;
+  });
+}
 /* 只测到响应头：no-cors 拿到 opaque 响应立刻 abort，不会把整个 APK 拉下来 */
 async function dlProbe(src){
   const t0=performance.now(),ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),3000);
@@ -135,6 +215,7 @@ async function dlProbe(src){
   finally{clearTimeout(timer);ctrl.abort()}
 }
 function dlStartProbe(){
+  dlBest=null;
   dlProbing=Promise.all(DL_SOURCES.map(dlProbe)).then(list=>{
     const ok=list.filter(Boolean).sort((a,b)=>a.ms-b.ms);
     dlLastReport=ok.map(x=>x.src.id+' '+x.ms+'ms').join(' / ');
@@ -166,8 +247,6 @@ document.querySelectorAll('[data-dl-src]').forEach(el=>el.addEventListener('clic
   const src=DL_SOURCES.find(s=>s.id===el.dataset.dlSrc);
   if(src)dlDownload(src);
 }));
-setTimeout(()=>{if(!dlProbing)dlStartProbe()},300);
-window.ltDebug={sources:DL_SOURCES,report:()=>dlLastReport,best:()=>dlBest,probe:dlStartProbe,download:dlDownload};
 
 /* ---------- 测试版（GitHub 预发布）同一套五个源，测这条 APK 的真实地址 ---------- */
 function ltCmpVer(a,b){
@@ -176,15 +255,12 @@ function ltCmpVer(a,b){
   for(let i=0;i<len;i++){const x=pa[i]||0,y=pb[i]||0;if(x!==y)return x-y}
   return 0;
 }
-function ltApkUrl(rel){
-  const assets=(rel&&rel.assets||[]).filter(x=>x&&/\.apk$/i.test(x.name||'')&&x.browser_download_url);
-  if(!assets.length)return null;
-  const pref=assets.find(x=>x.name==='app-release.apk');
-  return (pref||assets[0]).browser_download_url;
+function ltApkUrl(rel,abi){
+  return ltPickApkUrl((rel&&rel.assets)||[],abi);
 }
 function ltPickDev(list, latest){
   if(!Array.isArray(list)||!latest)return null;
-  const c=list.filter(r=>r&&r.draft!==true&&r.prerelease===true&&ltApkUrl(r)&&ltCmpVer(r.tag_name,latest)>0);
+  const c=list.filter(r=>r&&r.draft!==true&&r.prerelease===true&&ltPickApkAsset(r.assets||[],null)&&ltCmpVer(r.tag_name,latest)>0);
   c.sort((a,b)=>{
     const v=ltCmpVer(a.tag_name,b.tag_name);
     if(v)return v;
@@ -192,7 +268,7 @@ function ltPickDev(list, latest){
   });
   return c.length?c[c.length-1]:null;
 }
-let DEV_FILE=null,devBest=null,devProbing=null;
+let DEV_FILE=null,devBest=null,devProbing=null,latestRelease=null,devRelease=null,currentAbi=LT_DEFAULT_ABI,abiManual=false;
 async function devProbe(src){
   const t0=performance.now(),ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),3000);
   try{
@@ -203,6 +279,7 @@ async function devProbe(src){
 }
 function devStartProbe(){
   if(!DEV_FILE)return Promise.resolve(null);
+  devBest=null;
   devProbing=Promise.all(DL_SOURCES.map(devProbe)).then(list=>{
     const ok=list.filter(Boolean).sort((a,b)=>a.ms-b.ms);
     if(ok.length)devBest=ok[0].src;
@@ -228,9 +305,16 @@ async function devDownload(forced){
   ]);
   devGo(best||DL_SOURCES.find(s=>s.id==='ghfast')||DL_SOURCES[0]);
 }
-function devBind(rel){
-  const url=ltApkUrl(rel);
-  if(!url)return;
+function devBind(rel,abi){
+  const url=ltApkUrl(rel,abi);
+  if(!url){
+    DEV_FILE=null;
+    ['dev-dl-hero','dev-dl-end'].forEach(id=>{
+      const el=document.getElementById(id);
+      if(el)el.hidden=true;
+    });
+    return;
+  }
   DEV_FILE=url;
   document.querySelectorAll('[data-dl-dev]').forEach(el=>{el.href=url});
   document.querySelectorAll('[data-dl-dev-src]').forEach(el=>{
@@ -243,20 +327,69 @@ function devBind(rel){
   });
   devStartProbe();
 }
-Promise.all([
-  fetch('https://api.github.com/repos/Alorith-H/LiteTavern/releases/latest').then(r=>r.ok?r.json():null),
-  fetch('https://api.github.com/repos/Alorith-H/LiteTavern/releases?per_page=30').then(r=>r.ok?r.json():null)
-]).then(([latest,list])=>{
-  if(!latest||!latest.tag_name)return;
-  const d=ltPickDev(list, latest.tag_name);
-  if(d)devBind(d);
-}).catch(()=>{});
+function ltAbiLabel(abi){
+  const hit=LT_ABIS.find(x=>x.id===abi);
+  return (hit?hit.label:abi)+'（'+abi+'）';
+}
+function ltRenderAbi(){
+  document.querySelectorAll('[data-abi-label]').forEach(el=>{el.textContent=ltAbiLabel(currentAbi)});
+  document.querySelectorAll('[data-abi-set]').forEach(btn=>{
+    btn.setAttribute('aria-pressed', btn.getAttribute('data-abi-set')===currentAbi?'true':'false');
+  });
+}
+function ltApplyAbi(abi, manual){
+  const next=LT_ABIS.some(x=>x.id===abi)?abi:LT_DEFAULT_ABI;
+  currentAbi=next;
+  if(manual){
+    abiManual=true;
+    try{localStorage.setItem('lt-abi',next)}catch(e){}
+  }
+  ltRenderAbi();
+  const formal=latestRelease?ltPickApkUrl(latestRelease.assets,currentAbi):null;
+  dlBindFormal(formal||LT_FAT_LATEST);
+  dlStartProbe();
+  if(devRelease)devBind(devRelease,currentAbi);
+}
+document.querySelectorAll('[data-abi-set]').forEach(btn=>{
+  btn.addEventListener('click',()=>ltApplyAbi(btn.getAttribute('data-abi-set'),true));
+});
+window.ltDebug={
+  sources:DL_SOURCES,report:()=>dlLastReport,best:()=>dlBest,probe:dlStartProbe,download:dlDownload,
+  pickDev:ltPickDev,devFile:()=>DEV_FILE,devBest:()=>devBest,
+  mapArchitecture:ltMapArchitecture,pickApkAsset:ltPickApkAsset,pickApkUrl:ltPickApkUrl,
+  currentAbi:()=>currentAbi,applyAbi:abi=>ltApplyAbi(abi,true)
+};
+
+(async function ltInitDownloads(){
+  try{
+    const stored=localStorage.getItem('lt-abi');
+    if(stored&&LT_ABIS.some(x=>x.id===stored)){currentAbi=stored;abiManual=true}
+    else{currentAbi=await ltDetectArchitecture()}
+  }catch(e){currentAbi=LT_DEFAULT_ABI}
+  ltRenderAbi();
+  try{
+    const [latest,list]=await Promise.all([
+      fetch('https://api.github.com/repos/Alorith-H/LiteTavern/releases/latest').then(r=>r.ok?r.json():null),
+      fetch('https://api.github.com/repos/Alorith-H/LiteTavern/releases?per_page=30').then(r=>r.ok?r.json():null)
+    ]);
+    if(latest&&latest.tag_name){
+      latestRelease=latest;
+      const v=String(latest.tag_name).replace(/^v/,'');
+      const ed=document.getElementById('edition');if(ed)ed.textContent='ANDROID APP / OPEN SOURCE / v'+v;
+      const fv=document.getElementById('foot-version');if(fv)fv.textContent='v'+v;
+      const formal=ltPickApkUrl(latest.assets,currentAbi);
+      dlBindFormal(formal||LT_FAT_LATEST);
+    }
+    const d=ltPickDev(list, latest&&latest.tag_name);
+    if(d){devRelease=d;devBind(d,currentAbi)}
+  }catch(e){}
+  if(!dlProbing)dlStartProbe();
+})();
 document.querySelectorAll('[data-dl-dev]').forEach(el=>el.addEventListener('click',e=>{e.preventDefault();devDownload(null)}));
 document.querySelectorAll('[data-dl-dev-src]').forEach(el=>el.addEventListener('click',e=>{
   e.preventDefault();
   const src=DL_SOURCES.find(s=>s.id===el.dataset.dlDevSrc);
   if(src)devDownload(src);
 }));
-window.ltDebug.pickDev=ltPickDev;window.ltDebug.devFile=()=>DEV_FILE;window.ltDebug.devBest=()=>devBest;
 </script>
 </body></html>

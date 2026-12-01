@@ -29,8 +29,15 @@ void main() {
   });
 
   group('高级前端渲染偏好', () {
-    test('总开关默认开，气泡 JS / 主题 JS 默认关（pref 缺失走默认）', () {
+    test('总开关 / 气泡 JS / 主题 JS 默认开（pref 缺失走默认）', () {
       expect(AppSettings.advancedRenderingEnabled, isTrue);
+      expect(AppSettings.bubbleJavascriptEnabled, isTrue);
+      expect(AppSettings.themeJavascriptEnabled, isTrue);
+    });
+
+    test('已显式存过 false 的气泡 JS / 主题 JS 仍是关，不做迁移', () {
+      AppSettings.bubbleJavascriptEnabled = false;
+      AppSettings.themeJavascriptEnabled = false;
       expect(AppSettings.bubbleJavascriptEnabled, isFalse);
       expect(AppSettings.themeJavascriptEnabled, isFalse);
     });
@@ -1313,19 +1320,22 @@ final ok = a < b;
       expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
     });
 
-    test('首页壁纸默认图书馆，且与聊天默认背景独立', () {
-      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
-      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+    test('首页壁纸默认教室，且与聊天默认背景独立', () {
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
+      expect(
+        AppSettings.homeBackgroundId,
+        AppSettings.kDefaultHomeBackgroundId,
+      );
 
       AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
-      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
 
       AppSettings.homeBackgroundId = 'builtin_bg_street';
       expect(AppSettings.homeBackgroundId, 'builtin_bg_street');
       expect(AppSettings.defaultBackgroundId, 'builtin_bg_cafe');
 
       AppSettings.homeBackgroundId = '';
-      expect(AppSettings.homeBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
     });
 
     test('无覆盖或部件字段为空时回落应用默认', () async {

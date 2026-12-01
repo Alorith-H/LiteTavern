@@ -100,6 +100,9 @@ class MainActivity : FlutterActivity() {
                             result.error("version_failed", e.message, null)
                         }
                     }
+                    "getSupportedAbis" -> {
+                        result.success(Build.SUPPORTED_ABIS.toList())
+                    }
                     else -> result.notImplemented()
                 }
             }

@@ -6,19 +6,20 @@ import 'package:flutter/material.dart';
 import '../services/api_client.dart';
 import '../services/api_presets.dart';
 import '../services/card_parser.dart';
+import '../services/custom_themes.dart';
 import '../services/external_links.dart';
 import '../services/storage.dart';
 import '../widgets/common.dart';
 import 'card_market_screen.dart';
 import 'home_screen.dart';
 
-/// 新手引导（v0.15.0 重做为 5 步「手把手教学」）。
+/// 新手引导（7 步「手把手教学」）。
 ///
 /// 前提：默认用户什么都不会。所以第 1 步先把「LiteTavern 本身不带 AI
 /// 模型、必须自备模型服务的 API Key、没有网络聊不起来」讲清楚；第 2 步
 /// 给出 5 家服务商的官网 / Key 页 / 文档入口；第 3 步填地址与 Key 并测试
-/// 连接（附常见错误对照）；第 4 步导入第一张角色卡；第 5 步说明怎么开始
-/// 聊天。
+/// 连接（附常见错误对照）；第 4 步选聊天辅助方式；第 5 步导入第一张角色
+/// 卡；第 6 步一次选好首页壁纸和四项视觉开关；第 7 步说明怎么开始聊天。
 ///
 /// 第 3 步的三个输入框直接读写激活的 API 配置（[AppSettings.baseUrl] 等
 /// 即激活配置，与多配置列表无感知互通）。测试连接成功、离开该步、点
@@ -31,7 +32,7 @@ class OnboardingScreen extends StatefulWidget {
 }
 
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  static const int _totalSteps = 6;
+  static const int _totalSteps = 7;
 
   /// 底部主按钮文案（按步骤取）。
   static const List<String> _primaryLabels = <String>[
@@ -39,8 +40,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     '已经拿到 Key，下一步',
     '下一步：选择聊天方式',
     '下一步：导入角色',
+    '下一步：选择界面',
     '下一步',
     '进入 LiteTavern',
+  ];
+
+  /// 第 6 步的五个内置场景（顺序固定；和室已移除）。
+  static const List<String> _homeSceneIds = <String>[
+    'builtin_bg_library',
+    'builtin_bg_classroom',
+    'builtin_bg_cafe',
+    'builtin_bg_bedroom',
+    'builtin_bg_street',
   ];
 
   final _pageController = PageController();
@@ -58,6 +69,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   int? _reportedContext;
   String? _testError;
   AssistMode _assistMode = AssistMode.suggestions;
+
+  /// 第 6 步：四项视觉效果默认保持开启。
+  bool _keepVisualEffects = true;
+
+  /// 用户是否真正翻到过第 6 步；没到过就不写四个开关和首页壁纸。
+  bool _visualStepVisited = false;
+
+  /// 第 6 步当前选中的首页壁纸（写入独立的 homeBackgroundId）。
+  late String _homeBackgroundId;
 
   /// 引导里新建的配置 id（v0.21.0）。
   ///
@@ -82,6 +102,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     _keyCtrl = TextEditingController();
     _modelCtrl = TextEditingController();
     _assistMode = AppSettings.assistMode;
+    _homeBackgroundId = AppSettings.homeBackgroundId;
   }
 
   @override
@@ -138,6 +159,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   void _finish() {
     // 进来就点「跳过」也不能丢已填的配置。
     _saveModelConfig();
+    if (_visualStepVisited) _persistVisualStep();
     AppSettings.onboardingDone = true;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (_) => const HomeScreen()),
@@ -166,8 +188,36 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   void _onPageChanged(int index) {
     final leftModelStep = _page == 2 && index > 2;
-    setState(() => _page = index);
+    final leftVisualStep = _page == 5 && index != 5;
+    setState(() {
+      _page = index;
+      if (index == 5) _visualStepVisited = true;
+    });
     if (leftModelStep) _afterModelStep();
+    if (leftVisualStep) _persistVisualStep();
+  }
+
+  /// 第 6 步落盘：首页壁纸只写 homeBackgroundId，四个视觉开关一起写。
+  void _persistVisualStep() {
+    AppSettings.homeBackgroundId = _homeBackgroundId;
+    _writeVisualEffects();
+  }
+
+  void _writeVisualEffects() {
+    AppSettings.richTextEnabled = _keepVisualEffects;
+    AppSettings.advancedRenderingEnabled = _keepVisualEffects;
+    AppSettings.bubbleJavascriptEnabled = _keepVisualEffects;
+    AppSettings.themeJavascriptEnabled = _keepVisualEffects;
+  }
+
+  void _selectVisualEffects(bool keep) {
+    setState(() => _keepVisualEffects = keep);
+    _writeVisualEffects();
+  }
+
+  void _selectHomeBackground(String id) {
+    setState(() => _homeBackgroundId = id);
+    AppSettings.homeBackgroundId = id;
   }
 
   /// 离开第 3 步：先落盘，再在没配好时提醒「之后还能补」。
@@ -258,10 +308,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         context: context,
         isScrollControlled: true,
         showDragHandle: true,
-        builder: (ctx) => _ModelListSheet(
-          models: models,
-          current: _modelCtrl.text.trim(),
-        ),
+        builder: (ctx) =>
+            _ModelListSheet(models: models, current: _modelCtrl.text.trim()),
       );
       if (picked == null || !mounted) return;
       setState(() {
@@ -322,7 +370,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       );
       if (result == null || result.files.isEmpty) return;
       final file = result.files.single;
-      final bytes = file.bytes ??
+      final bytes =
+          file.bytes ??
           (file.path != null ? await File(file.path!).readAsBytes() : null);
       if (bytes == null) {
         throw const FormatException('读取文件失败');
@@ -333,15 +382,13 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         await Storage.saveAvatar(card.id, parsed.pngBytes!);
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已导入角色「${card.name}」')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('已导入角色「${card.name}」')));
       _finish();
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('导入失败：这不是有效的角色卡文件')),
-      );
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('导入失败：这不是有效的角色卡文件')));
     }
   }
 
@@ -403,6 +450,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   _buildModelConfig(),
                   _buildAssistMode(),
                   _buildImport(),
+                  _buildVisualOptions(),
                   _buildDone(),
                 ],
               ),
@@ -448,34 +496,34 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Widget _title(String text) => Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: Text(
-          text,
-          style: const TextStyle(
-            fontSize: AppType.hero,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-          ),
-        ),
-      );
+    padding: const EdgeInsets.only(bottom: 10),
+    child: Text(
+      text,
+      style: const TextStyle(
+        fontSize: AppType.hero,
+        fontWeight: FontWeight.w700,
+        height: 1.25,
+      ),
+    ),
+  );
 
   Widget _lead(String text) => Text(
-        text,
-        style: TextStyle(
-          fontSize: AppType.body,
-          height: 1.55,
-          color: _scheme.onSurfaceVariant,
-        ),
-      );
+    text,
+    style: TextStyle(
+      fontSize: AppType.body,
+      height: 1.55,
+      color: _scheme.onSurfaceVariant,
+    ),
+  );
 
   Widget _small(String text) => Text(
-        text,
-        style: TextStyle(
-          fontSize: AppType.caption,
-          height: 1.5,
-          color: _scheme.onSurfaceVariant,
-        ),
-      );
+    text,
+    style: TextStyle(
+      fontSize: AppType.caption,
+      height: 1.5,
+      color: _scheme.onSurfaceVariant,
+    ),
+  );
 
   Widget _panel(
     Widget child, {
@@ -655,7 +703,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _highlightPanel(
         icon: Icons.info_outline,
         title: '先说清楚：LiteTavern 本身不带 AI 模型',
-        body: '聊天时真正说话的是「模型服务商」的大模型，LiteTavern 只负责把你的话、'
+        body:
+            '聊天时真正说话的是「模型服务商」的大模型，LiteTavern 只负责把你的话、'
             '角色设定和上下文整理好发过去。所以你需要自备一个模型服务的 API Key——'
             '费用由服务商按用量收取，不是付给 LiteTavern；没有 Key 或者没有网络都聊不起来。',
       ),
@@ -677,7 +726,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _highlightPanel(
         icon: Icons.lightbulb_outline,
         title: '新手怎么选、要注意什么',
-        body: '推荐先用 DeepSeek：按量付费、价格便宜，注册也简单。'
+        body:
+            '推荐先用 DeepSeek：按量付费、价格便宜，注册也简单。'
             'Ollama 是在自己电脑上跑模型，不需要 Key，'
             '但需要电脑一直开着并已下载模型。\n\n'
             'API Key 相当于账号密码：只保存在本机，不要发给别人，也不要截图发到群里。',
@@ -776,10 +826,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 const Expanded(
                   child: Text(
                     '自定义接口',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
                   ),
                 ),
                 _badge('进阶'),
@@ -845,7 +892,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _highlightPanel(
         icon: Icons.add_card_outlined,
         title: '这里会新建一套配置',
-        body: '引导里填的内容会存成一套新的模型配置并设为当前使用，'
+        body:
+            '引导里填的内容会存成一套新的模型配置并设为当前使用，'
             '不会覆盖你之前已经填好的那套；想切回旧配置，随时去 设置 → 模型服务 里选。',
       ),
       const SizedBox(height: 8),
@@ -918,7 +966,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               decoration: const InputDecoration(
                 labelText: '模型名',
                 hintText: 'deepseek-chat',
-                helperText: '服务商文档里的模型 ID，例如 deepseek-chat、glm-4-flash；点预设会自动填好。',
+                helperText:
+                    '服务商文档里的模型 ID，例如 deepseek-chat、glm-4-flash；点预设会自动填好。',
                 helperMaxLines: 3,
               ),
               onChanged: (_) => setState(() {
@@ -994,9 +1043,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
         _buildErrorHelpCard(),
       ],
       const SizedBox(height: 8),
-      _small(
-        '暂时配不好也没关系：点「下一步」可以先继续，之后随时在 设置 → 模型服务 里再配。',
-      ),
+      _small('暂时配不好也没关系：点「下一步」可以先继续，之后随时在 设置 → 模型服务 里再配。'),
     ]);
   }
 
@@ -1107,14 +1154,16 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _assistCard(
         AssistMode.suggestions,
         badge: '推荐',
-        detail: 'AI 每次回复完，自动在输入框上方给 3 条「你可以这么说」，'
+        detail:
+            'AI 每次回复完，自动在输入框上方给 3 条「你可以这么说」，'
             '点一条就直接发出。适合想聊得顺、不想每次卡在打字上。',
         cost: '每次 AI 回复后多 3 次小请求，token 花得最多。',
       ),
       const SizedBox(height: 10),
       _assistCard(
         AssistMode.impersonate,
-        detail: '想不出说什么时，点输入栏左边的按钮，让模型以「你」的口吻写一句，'
+        detail:
+            '想不出说什么时，点输入栏左边的按钮，让模型以「你」的口吻写一句，'
             '只填进输入框，发不发由你决定。',
         cost: '只有你点按钮时才请求，比较省。',
       ),
@@ -1128,7 +1177,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _highlightPanel(
         icon: Icons.memory_outlined,
         title: '顺便说一下：自动摘要',
-        body: '对话变长以后，App 会自动把很早的内容压成一段摘要再发给模型，'
+        body:
+            '对话变长以后，App 会自动把很早的内容压成一段摘要再发给模型，'
             '好让角色记得住剧情。这一步也会额外请求一次模型、消耗 token，'
             '但只在触发时发生，聊天时不会有任何提示。'
             '不想要可以在 设置 → 聊天 → 长对话自动摘要 关掉。',
@@ -1145,9 +1195,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final scheme = _scheme;
     final selected = _assistMode == mode;
     return Material(
-      color: selected
-          ? scheme.primary.withValues(alpha: 0.08)
-          : scheme.surface,
+      color: selected ? scheme.primary.withValues(alpha: 0.08) : scheme.surface,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(10),
         side: BorderSide(
@@ -1325,7 +1373,210 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  // --------------------------------------- 第 6 步：完成，开始聊天 --
+  // ------------------------------ 第 6 步：主页与视觉效果 --
+
+  Widget _buildVisualOptions() {
+    final scheme = _scheme;
+    final scenes = <CustomTheme>[];
+    for (final id in _homeSceneIds) {
+      final theme = CustomThemeStore.builtinById(id);
+      if (theme != null) scenes.add(theme);
+    }
+    return _pageScroll([
+      _title('主页与视觉效果'),
+      _lead(
+        '选一张首页壁纸（只影响首页，不影响聊天默认背景）。'
+        '下面四项默认都开着，也可以关掉。',
+      ),
+      const SizedBox(height: 14),
+      GridView.builder(
+        shrinkWrap: true,
+        physics: const NeverScrollableScrollPhysics(),
+        itemCount: scenes.length,
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 3,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          childAspectRatio: 0.85,
+        ),
+        itemBuilder: (context, i) {
+          final theme = scenes[i];
+          return _OnboardingBackgroundThumb(
+            key: ValueKey('onboarding_bg_${theme.id}'),
+            theme: theme,
+            selected: _homeBackgroundId == theme.id,
+            onTap: () => _selectHomeBackground(theme.id),
+          );
+        },
+      ),
+      const SizedBox(height: 18),
+      Text(
+        '下面四项默认开启',
+        style: TextStyle(
+          fontSize: AppType.body,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurface,
+        ),
+      ),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final name in const <String>[
+            '富文本渲染',
+            '高级前端渲染',
+            '气泡内 JS',
+            '主题脚本',
+          ])
+            _featureChip(name),
+        ],
+      ),
+      const SizedBox(height: 8),
+      _small('角色卡和主题的大部分视觉效果都依赖它们；关掉后界面会更简洁。'),
+      const SizedBox(height: 14),
+      _visualChoiceCard(
+        keepOn: true,
+        badge: '推荐',
+        title: '保持开启',
+        detail: '四项都开着，角色卡和主题的大部分视觉效果都能用。',
+        onTap: () => _selectVisualEffects(true),
+      ),
+      const SizedBox(height: 10),
+      _visualChoiceCard(
+        keepOn: false,
+        title: '全部关闭',
+        detail: '四项一起关掉，界面更轻、更接近原来的简洁样式。',
+        warning:
+            '关闭后会失去沉浸感和大部分视觉效果，界面回到原来的简洁样式。'
+            '之后仍可在 设置 → 外观与显示 里重新打开。',
+        onTap: () => _selectVisualEffects(false),
+      ),
+    ]);
+  }
+
+  Widget _featureChip(String text) {
+    final scheme = _scheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: scheme.primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: scheme.primary.withValues(alpha: 0.24)),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: AppType.caption,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurface,
+        ),
+      ),
+    );
+  }
+
+  Widget _visualChoiceCard({
+    required bool keepOn,
+    required String title,
+    required String detail,
+    required VoidCallback onTap,
+    String? badge,
+    String? warning,
+  }) {
+    final scheme = _scheme;
+    final selected = _keepVisualEffects == keepOn;
+    return Material(
+      color: selected ? scheme.primary.withValues(alpha: 0.08) : scheme.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selected ? scheme.primary : scheme.outline,
+          width: selected ? 1.5 : 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    selected
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                    size: 18,
+                    color: selected ? scheme.primary : scheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (badge != null) _badge(badge),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                detail,
+                style: TextStyle(
+                  fontSize: AppType.caption,
+                  height: 1.45,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              if (warning != null) ...[
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+                  decoration: BoxDecoration(
+                    color: scheme.error.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: scheme.error.withValues(alpha: 0.32),
+                    ),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        size: 18,
+                        color: scheme.error,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          warning,
+                          style: TextStyle(
+                            fontSize: AppType.caption,
+                            height: 1.45,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.error,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // --------------------------------------- 第 7 步：完成，开始聊天 --
 
   /// 收尾页的小标题：把整页拆成两三个块，避免一条一条平铺、看不出层次。
   Widget _sectionLabel(String text) {
@@ -1350,9 +1601,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     final children = <Widget>[];
     for (var i = 0; i < rows.length; i++) {
       if (i > 0) {
-        children.add(
-          Divider(height: 1, thickness: 0.6, color: scheme.outline),
-        );
+        children.add(Divider(height: 1, thickness: 0.6, color: scheme.outline));
       }
       children.add(rows[i]);
     }
@@ -1479,11 +1728,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 color: scheme.primary.withValues(alpha: 0.12),
                 shape: BoxShape.circle,
               ),
-              child: Icon(
-                Icons.check_rounded,
-                size: 34,
-                color: scheme.primary,
-              ),
+              child: Icon(Icons.check_rounded, size: 34, color: scheme.primary),
             ),
             const SizedBox(height: 16),
             const Text(
@@ -1511,11 +1756,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       const SizedBox(height: 24),
       _sectionLabel('基本操作'),
       _groupCard([
-        _stepRow(
-          '01',
-          '进入聊天',
-          '在主页选择角色，进入聊天页，在输入框发送消息。',
-        ),
+        _stepRow('01', '进入聊天', '在主页选择角色，进入聊天页，在输入框发送消息。'),
         _stepRow(
           '02',
           '输入栏辅助按钮',
@@ -1524,11 +1765,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               ? '当前为关闭状态，可在 设置 → 聊天 → 输入栏辅助按钮 中开启。'
               : _assistMode.summary,
         ),
-        _stepRow(
-          '03',
-          '设置',
-          '生成参数、上下文长度、界面与模型服务均可在设置中调整。',
-        ),
+        _stepRow('03', '设置', '生成参数、上下文长度、界面与模型服务均可在设置中调整。'),
       ]),
       const SizedBox(height: 18),
       _sectionLabel('自动处理'),
@@ -1549,13 +1786,123 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
       _highlightPanel(
         icon: Icons.lock_outline,
         title: '数据存储',
-        body: '角色、对话与设置均保存在本机，不上传服务器（发送给模型服务商的内容除外）。'
+        body:
+            '角色、对话与设置均保存在本机，不上传服务器（发送给模型服务商的内容除外）。'
             '卸载应用会删除这些数据，重要对话请先导出。',
       ),
       const SizedBox(height: 14),
       _small('重新查看引导：设置 → 帮助与关于 → 重看新手引导。'),
     ]);
   }
+}
+
+/// 第 6 步的首页壁纸缩略图，视觉与设置页 `_BackgroundThumb` 保持一致：
+/// 选中 = 3dp primary 圆角环 + 右上角 primary 圆底对勾；未选中只有 1dp 发丝线。
+class _OnboardingBackgroundThumb extends StatelessWidget {
+  const _OnboardingBackgroundThumb({
+    super.key,
+    required this.theme,
+    required this.selected,
+    required this.onTap,
+  });
+
+  static const double _radius = 12;
+  static const double _selectedRingWidth = 3;
+
+  final CustomTheme theme;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final asset = (theme.bundledAsset ?? '').trim();
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: theme.name,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(_radius),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(_radius),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (asset.isNotEmpty)
+                    Image.asset(
+                      asset,
+                      fit: BoxFit.cover,
+                      errorBuilder: (context, error, stackTrace) =>
+                          _placeholder(context),
+                    )
+                  else
+                    _placeholder(context),
+                  Positioned(
+                    left: 6,
+                    right: 6,
+                    bottom: 6,
+                    child: Text(
+                      theme.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                        shadows: [Shadow(blurRadius: 6, color: Colors.black54)],
+                      ),
+                    ),
+                  ),
+                  if (selected)
+                    Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: scheme.primary,
+                          shape: BoxShape.circle,
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black38, blurRadius: 4),
+                          ],
+                        ),
+                        child: Icon(
+                          Icons.check,
+                          size: 15,
+                          color: scheme.onPrimary,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(_radius),
+                  border: Border.all(
+                    color: selected ? scheme.primary : scheme.outlineVariant,
+                    width: selected ? _selectedRingWidth : 1,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _placeholder(BuildContext context) => ColoredBox(
+    color: Theme.of(context).colorScheme.surfaceContainerHighest,
+    child: const Center(child: Icon(Icons.image_outlined, size: 24)),
+  );
 }
 
 /// 模型列表弹层（v0.20.0）：引导页第 3 步拉取接口模型后点选。
@@ -1584,9 +1931,7 @@ class _ModelListSheetState extends State<_ModelListSheet> {
     setState(() {
       _filtered = q.isEmpty
           ? widget.models
-          : widget.models
-              .where((m) => m.id.toLowerCase().contains(q))
-              .toList();
+          : widget.models.where((m) => m.id.toLowerCase().contains(q)).toList();
     });
   }
 
@@ -1659,7 +2004,11 @@ class _ModelListSheetState extends State<_ModelListSheet> {
                                   ),
                                 ),
                           trailing: selected
-                              ? Icon(Icons.check, size: 18, color: scheme.primary)
+                              ? Icon(
+                                  Icons.check,
+                                  size: 18,
+                                  color: scheme.primary,
+                                )
                               : null,
                           onTap: () => Navigator.of(context).pop(model),
                         );

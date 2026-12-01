@@ -1705,22 +1705,25 @@ class AppSettings {
       _sp.setBool(_kAdvancedRendering, v);
   static const _kAdvancedRendering = 'advanced_rendering_enabled';
 
-  /// 气泡内 JavaScript：默认**关**，且必须总开关也开才生效。
+  /// 气泡内 JavaScript：默认**开**，且必须总开关也开才生效。
   static bool get bubbleJavascriptEnabled =>
-      _sp.getBool(_kBubbleJavascript) ?? false;
+      _sp.getBool(_kBubbleJavascript) ?? true;
   static set bubbleJavascriptEnabled(bool v) =>
       _sp.setBool(_kBubbleJavascript, v);
   static const _kBubbleJavascript = 'bubble_javascript_enabled';
 
-  /// 主题脚本：默认**关**，与气泡 JS 独立；运行主题自带 customJs。
+  /// 主题脚本：默认**开**，与气泡 JS 独立；运行主题自带 customJs。
   static bool get themeJavascriptEnabled =>
-      _sp.getBool(_kThemeJavascript) ?? false;
+      _sp.getBool(_kThemeJavascript) ?? true;
   static set themeJavascriptEnabled(bool v) =>
       _sp.setBool(_kThemeJavascript, v);
   static const _kThemeJavascript = 'theme_javascript_enabled';
 
   /// 应用默认背景（场景 / 主题 id），默认图书馆。
   static const String kDefaultBackgroundId = 'builtin_bg_library';
+
+  /// 首页壁纸默认教室；与聊天默认背景（图书馆）独立。
+  static const String kDefaultHomeBackgroundId = 'builtin_bg_classroom';
 
   /// 已移除的内置场景：旧设置 / 旧绑定残留时回落到图书馆。
   static const String kRemovedBackgroundId = 'builtin_bg_tatami';
@@ -1790,10 +1793,13 @@ class AppSettings {
     }
   }
 
-  /// 首页壁纸，独立于聊天；默认图书馆。
+  /// 首页壁纸，独立于聊天；默认教室；与聊天默认背景独立。
+  ///
+  /// 残留的已移除场景（和室）继续按聊天默认回落到图书馆，
+  /// 只有未设置 / 空白才回落到教室。
   static String get homeBackgroundId {
     final v = (_sp.getString(_kHomeBackgroundId) ?? '').trim();
-    return _backgroundIdOrFallback(v.isEmpty ? kDefaultBackgroundId : v);
+    return _backgroundIdOrFallback(v.isEmpty ? kDefaultHomeBackgroundId : v);
   }
 
   static set homeBackgroundId(String v) {

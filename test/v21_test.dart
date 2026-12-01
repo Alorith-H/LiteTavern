@@ -10,15 +10,15 @@ import 'package:litetavern/screens/settings_screen.dart';
 import 'package:litetavern/services/storage.dart';
 
 Widget _host(Widget home) => MaterialApp(
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF9C4632),
-          brightness: Brightness.dark,
-        ),
-      ),
-      home: home,
-    );
+  theme: ThemeData(
+    useMaterial3: true,
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFF9C4632),
+      brightness: Brightness.dark,
+    ),
+  ),
+  home: home,
+);
 
 Future<void> _clearSnackBar(WidgetTester tester) async {
   if (find.byType(SnackBar).evaluate().isNotEmpty) {
@@ -43,6 +43,7 @@ Future<void> _goToStep(WidgetTester tester, int step) async {
     '已经拿到 Key，下一步',
     '下一步：选择聊天方式',
     '下一步：导入角色',
+    '下一步：选择界面',
     '下一步',
     '进入 LiteTavern',
   ];
@@ -84,7 +85,11 @@ void main() {
       expect(old.toJson().containsKey('model'), isFalse);
 
       // 空模型名也不落盘
-      final noModel = ChatMessage(role: 'assistant', content: 'x', timestamp: 1);
+      final noModel = ChatMessage(
+        role: 'assistant',
+        content: 'x',
+        timestamp: 1,
+      );
       expect(noModel.toJson().containsKey('model'), isFalse);
     });
 

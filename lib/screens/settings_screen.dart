@@ -1415,7 +1415,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 1),
       _switchRow(
         title: '气泡内 JavaScript',
-        subtitle: '默认关闭。打开后才运行气泡 HTML 里的脚本；脚本不能读应用文件、密钥或其他聊天。',
+        subtitle: '默认开启。关闭后不运行气泡 HTML 里的脚本；脚本不能读应用文件、密钥或其他聊天。',
         value: AppSettings.bubbleJavascriptEnabled,
         enabled: AppSettings.advancedRenderingEnabled,
         onChanged: (v) {
@@ -1425,7 +1425,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 1),
       _switchRow(
         title: '主题脚本',
-        subtitle: '允许当前聊天的自定义主题运行 JavaScript。和气泡脚本分开控制。',
+        subtitle: '默认开启。允许当前聊天的自定义主题运行 JavaScript；和气泡脚本分开控制。',
         value: AppSettings.themeJavascriptEnabled,
         enabled: AppSettings.advancedRenderingEnabled,
         onChanged: (v) {
@@ -1457,7 +1457,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       const Divider(height: 1),
       _actionRow(
         title: '首页壁纸',
-        subtitle: '高级渲染打开时首页铺的背景，默认图书馆',
+        subtitle: '高级渲染打开时首页铺的背景，默认教室',
         trailing: _chevron(scheme),
         onTap: () async {
           await showHomeWallpaperPicker(context);

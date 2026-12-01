@@ -136,29 +136,35 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build signed release APK
+      - name: Build signed per-ABI release APKs
         run: >
-          flutter build apk --release
+          flutter build apk --release --split-per-abi
           --build-name=${{ steps.ver.outputs.version }}
           --build-number=${{ steps.ver.outputs.version_code }}
 
-      - name: Stage APK
+      - name: Stage per-ABI APKs
         shell: bash
         run: |
           set -euo pipefail
-          src="build/app/outputs/flutter-apk/app-release.apk"
-          if [[ ! -f "$src" ]]; then
-            echo "APK not found at $src" >&2
-            exit 1
-          fi
+          out="build/app/outputs/flutter-apk"
           mkdir -p dist-dev
-          cp "$src" "dist-dev/LiteTavern-${{ steps.ver.outputs.version }}.apk"
+          # Flutter writes app-<abi>-release.apk; we publish a stable,
+          # parseable name. Do not upload a fat APK. Flutter already adds
+          # 1000 * ABI_VERSION to versionCode — leave that offset alone.
+          for abi in arm64-v8a armeabi-v7a x86_64; do
+            src="$out/app-${abi}-release.apk"
+            if [[ ! -f "$src" ]]; then
+              echo "APK not found at $src" >&2
+              exit 1
+            fi
+            cp "$src" "dist-dev/LiteTavern-${{ steps.ver.outputs.version }}-${abi}.apk"
+          done
 
-      - name: Upload APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: LiteTavern-${{ steps.ver.outputs.version }}
-          path: dist-dev/LiteTavern-${{ steps.ver.outputs.version }}.apk
+          path: dist-dev/LiteTavern-${{ steps.ver.outputs.version }}-*.apk
           if-no-files-found: error
 
       - name: Create GitHub prerelease
@@ -169,7 +175,15 @@ jobs:
           set -euo pipefail
           tag="${{ steps.ver.outputs.tag }}"
           version="${{ steps.ver.outputs.version }}"
-          notes="dev 渠道预发布 v${version}，不是正式版。在应用设置里打开「从 dev 渠道更新」后才会检查到这一版。不会替换 GitHub 上的 Latest 正式版。"
+          notes=$(printf '%s\n' \
+            "dev 渠道预发布 v${version}，不是正式版。在应用设置里打开「从 dev 渠道更新」后才会检查到这一版。不会替换 GitHub 上的 Latest 正式版。" \
+            "" \
+            "本版本按 CPU 架构分成三个安装包，请下载与手机匹配的那个（官网会自动判断，也可手动选择）：" \
+            "- LiteTavern-${version}-arm64-v8a.apk：64 位 ARM（绝大多数手机）" \
+            "- LiteTavern-${version}-armeabi-v7a.apk：32 位 ARM" \
+            "- LiteTavern-${version}-x86_64.apk：64 位 x86（模拟器等）" \
+            "" \
+            "不同架构的 versionCode 由 Flutter 自动错开，互不影响升级。本页不再提供包含全部架构的合并包；旧版发布里如果只有合并包，应用和官网仍会回退下载那个。")
           # --prerelease and --latest=false: never mark this as Latest, never
           # touch a published stable release such as v0.50.0.
           gh release create "$tag" \
@@ -177,4 +191,6 @@ jobs:
             --latest=false \
             --title "v${version} (dev 渠道)" \
             --notes "$notes" \
-            "dist-dev/LiteTavern-${version}.apk"
+            "dist-dev/LiteTavern-${version}-arm64-v8a.apk" \
+            "dist-dev/LiteTavern-${version}-armeabi-v7a.apk" \
+            "dist-dev/LiteTavern-${version}-x86_64.apk"

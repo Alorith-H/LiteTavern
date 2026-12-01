@@ -1154,9 +1154,13 @@ void main() {
       expect(source, isNot(contains('width: selected ? 2 : 1')));
     });
 
-    test('三处背景选择首开默认图书馆', () async {
+    test('三处背景选择首开：聊天默认图书馆，首页默认教室', () async {
       expect(AppSettings.defaultBackgroundId, AppSettings.kDefaultBackgroundId);
-      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+      expect(
+        AppSettings.homeBackgroundId,
+        AppSettings.kDefaultHomeBackgroundId,
+      );
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
       final parts = await CustomThemeStore.resolveForChat('fresh-chat');
       expect(parts.backgroundId, 'builtin_bg_library');
     });

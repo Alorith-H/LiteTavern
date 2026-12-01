@@ -1011,13 +1011,13 @@ Future<CustomTheme?> _uploadBackgroundFromAlbum() async {
   );
 }
 
-/// 删除用户背景后，把仍指向它的应用默认 / 首页壁纸改回图书馆。
+/// 删除用户背景后，把仍指向它的应用默认 / 首页壁纸改回各自默认。
 void _clearDeletedBackgroundSetting(String id) {
   if (AppSettings.defaultBackgroundId == id) {
     AppSettings.defaultBackgroundId = AppSettings.kDefaultBackgroundId;
   }
   if (AppSettings.homeBackgroundId == id) {
-    AppSettings.homeBackgroundId = AppSettings.kDefaultBackgroundId;
+    AppSettings.homeBackgroundId = AppSettings.kDefaultHomeBackgroundId;
   }
 }
 
@@ -1031,7 +1031,7 @@ Future<bool> _confirmDeleteBackground(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('删除背景'),
-      content: Text('删除「${theme.name}」？删除后会回到图书馆。'),
+      content: Text('删除「${theme.name}」？删除后：聊天默认回图书馆，首页回教室。'),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(ctx, false),
@@ -1487,7 +1487,7 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '高级前端渲染打开时，首页会铺这张图。默认图书馆。',
+                    '高级前端渲染打开时，首页会铺这张图。默认教室。',
                     style: TextStyle(
                       fontSize: AppType.caption,
                       color: scheme.onSurfaceVariant,
@@ -1545,7 +1545,7 @@ Future<void> showHomeWallpaperPicker(BuildContext context) async {
                                 if (!ctx.mounted) return;
                                 var next = current;
                                 if (next == theme.id) {
-                                  next = AppSettings.kDefaultBackgroundId;
+                                  next = AppSettings.kDefaultHomeBackgroundId;
                                   AppSettings.homeBackgroundId = next;
                                 }
                                 setLocal(() {

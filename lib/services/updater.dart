@@ -7,6 +7,9 @@ import 'package:http/http.dart' as http;
 import '../app_info.dart';
 import 'storage.dart';
 
+/// 一次更新里选中的 APK 附件。
+typedef ApkAsset = ({String name, String url, int size});
+
 /// 一个新版本的信息（来自 GitHub Releases）。
 class UpdateInfo {
   const UpdateInfo({
@@ -104,10 +107,7 @@ List<int> _versionNumbers(String raw) {
 ///
 /// [ignored] 是用户在更新弹窗里点过「忽略此版本」的版本号，只跳过完全相同的那一版。
 /// 手动检查不走这里。空的忽略列表表示都提醒。
-bool shouldAutoPromptUpdate({
-  required String latest,
-  required String ignored,
-}) {
+bool shouldAutoPromptUpdate({required String latest, required String ignored}) {
   final skip = normalizeVersion(ignored);
   if (skip.isEmpty) return true;
   return normalizeVersion(latest) != skip;
@@ -128,7 +128,6 @@ int compareVersions(String a, String b) {
   return 0;
 }
 
-
 /// 一个候选下载源。
 class DownloadSource {
   const DownloadSource(this.label, this.url);
@@ -145,8 +144,8 @@ class DownloadSource {
 /// 纯本机逻辑，不引入新依赖；网络失败抛 [UpdateCheckException]（中文文案）。
 class UpdateService {
   UpdateService({http.Client? client, this.repo = 'Alorith-H/LiteTavern'})
-      : _client = client ?? http.Client(),
-        _ownsClient = client == null;
+    : _client = client ?? http.Client(),
+      _ownsClient = client == null;
 
   final http.Client _client;
   final bool _ownsClient;
@@ -223,26 +222,110 @@ class UpdateService {
     bool? includeDevChannel,
   }) async {
     final current = currentVersion ?? kInstalledVersion;
-    final devChannel = includeDevChannel ??
+    final devChannel =
+        includeDevChannel ??
         (AppSettings.initialized ? AppSettings.updateFromDevChannel : false);
+    final preferredAbi = await AppInfo.preferredApkAbi();
     final response = await _get(devChannel ? releasesUri : latestReleaseUri);
     if (devChannel) {
-      return _parseReleases(response.body, currentVersion: current);
+      return _parseReleases(
+        response.body,
+        currentVersion: current,
+        preferredAbi: preferredAbi,
+      );
     }
-    return parseRelease(response.body, currentVersion: current);
+    return parseRelease(
+      response.body,
+      currentVersion: current,
+      preferredAbi: preferredAbi,
+    );
+  }
+
+  /// 从 Release 附件里挑一个可安装的 APK。
+  ///
+  /// 优先级：
+  /// 1. 文件名带 [preferredAbi] 的分包（必须是已知 ABI，如 `arm64-v8a`）；
+  /// 2. 合并包（文件名不带任何 ABI），先 `app-release.apk`，再
+  ///    `LiteTavern-<version>.apk`，最后其它合并包；
+  /// 3. 都没有就返回 null，`apkUrl` 留空——绝不拿错架构的分包顶替。
+  static ApkAsset? pickApkAsset(List<Object?> assets, {String? preferredAbi}) {
+    final parsed = <({String name, String lower, String url, int size})>[];
+    for (final raw in assets) {
+      if (raw is! Map) continue;
+      final name = (raw['name'] as String?)?.trim() ?? '';
+      final lower = name.toLowerCase();
+      if (!lower.endsWith('.apk')) continue;
+      final url = (raw['browser_download_url'] as String?)?.trim() ?? '';
+      final size = raw['size'];
+      parsed.add((
+        name: name,
+        lower: lower,
+        url: url,
+        size: size is int
+            ? (size > 0 ? size : 0)
+            : size is num
+            ? (size > 0 ? size.toInt() : 0)
+            : 0,
+      ));
+    }
+    if (parsed.isEmpty) return null;
+
+    final wanted = (preferredAbi ?? '').trim().toLowerCase();
+    if (wanted.isNotEmpty && AppInfo.apkAbiTokens.contains(wanted)) {
+      for (final asset in parsed) {
+        if (_abiInAssetName(asset.lower) == wanted) {
+          return (name: asset.name, url: asset.url, size: asset.size);
+        }
+      }
+    }
+
+    final fats = parsed
+        .where((asset) => _abiInAssetName(asset.lower) == null)
+        .toList();
+    if (fats.isEmpty) return null;
+    for (final asset in fats) {
+      if (asset.lower == 'app-release.apk') {
+        return (name: asset.name, url: asset.url, size: asset.size);
+      }
+    }
+    final versioned = RegExp(r'^litetavern-\d+(\.\d+)*\.apk$');
+    for (final asset in fats) {
+      if (versioned.hasMatch(asset.lower)) {
+        return (name: asset.name, url: asset.url, size: asset.size);
+      }
+    }
+    final fallback = fats.first;
+    return (name: fallback.name, url: fallback.url, size: fallback.size);
+  }
+
+  /// 文件名里包含的 ABI token；合并包返回 null。
+  static String? _abiInAssetName(String lowerName) {
+    for (final abi in AppInfo.apkAbiTokens) {
+      if (_nameHasAbi(lowerName, abi)) return abi;
+    }
+    return null;
+  }
+
+  /// 把 ABI 当完整 token 匹配；`x86` 不能命中 `x86_64`。
+  static bool _nameHasAbi(String lowerName, String abi) {
+    if (abi != 'x86') return lowerName.contains(abi);
+    if (lowerName.contains('x86_64')) return false;
+    return RegExp(r'(^|[^a-z0-9])x86([^a-z0-9]|$)').hasMatch(lowerName);
   }
 
   /// 发请求并做统一的状态码 / 超时 / 网络错误映射。
   Future<http.Response> _get(Uri uri) async {
     http.Response response;
     try {
-      response = await _client.get(
-        uri,
-        headers: const {
-          'Accept': 'application/vnd.github+json',
-          'User-Agent': 'LiteTavern',
-        },
-      ).timeout(_timeout);
+      response = await _client
+          .get(
+            uri,
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'LiteTavern',
+            },
+          )
+          .timeout(_timeout);
     } on TimeoutException {
       throw const UpdateCheckException('检查更新超时，请检查网络后重试');
     } on UpdateCheckException {
@@ -270,6 +353,7 @@ class UpdateService {
     String body, {
     required String currentVersion,
     bool allowPrerelease = false,
+    String? preferredAbi,
   }) {
     final decoded = _decodeJson(body);
     if (decoded is! Map) {
@@ -279,6 +363,7 @@ class UpdateService {
       decoded.cast<String, Object?>(),
       currentVersion: currentVersion,
       allowPrerelease: allowPrerelease,
+      preferredAbi: preferredAbi,
     );
   }
 
@@ -290,6 +375,7 @@ class UpdateService {
   static UpdateInfo? _parseReleases(
     String body, {
     required String currentVersion,
+    String? preferredAbi,
   }) {
     final decoded = _decodeJson(body);
     if (decoded is! List) {
@@ -305,12 +391,12 @@ class UpdateService {
         json,
         currentVersion: currentVersion,
         allowPrerelease: true,
+        preferredAbi: preferredAbi,
       );
       if (info == null) continue;
-      candidates.add(_ReleaseCandidate(
-        info: info,
-        prerelease: json['prerelease'] == true,
-      ));
+      candidates.add(
+        _ReleaseCandidate(info: info, prerelease: json['prerelease'] == true),
+      );
     }
     if (candidates.isEmpty) return null;
 
@@ -343,6 +429,7 @@ class UpdateService {
     Map<String, Object?> json, {
     required String currentVersion,
     required bool allowPrerelease,
+    String? preferredAbi,
   }) {
     if (json['draft'] == true) return null;
     if (json['prerelease'] == true && !allowPrerelease) return null;
@@ -356,25 +443,13 @@ class UpdateService {
     var apkSize = 0;
     final assets = json['assets'];
     if (assets is List) {
-      Map? best;
-      for (final asset in assets) {
-        if (asset is! Map) continue;
-        final name = (asset['name'] as String?)?.toLowerCase() ?? '';
-        if (!name.endsWith('.apk')) continue;
-        if (name == 'app-release.apk') {
-          best = asset;
-          break;
-        }
-        best ??= asset;
-      }
+      final best = pickApkAsset(
+        assets.cast<Object?>(),
+        preferredAbi: preferredAbi,
+      );
       if (best != null) {
-        apkUrl = (best['browser_download_url'] as String?) ?? '';
-        final size = best['size'];
-        if (size is int && size > 0) {
-          apkSize = size;
-        } else if (size is num) {
-          apkSize = size.toInt();
-        }
+        apkUrl = best.url;
+        apkSize = best.size;
       }
     }
 
@@ -386,8 +461,9 @@ class UpdateService {
       apkUrl: apkUrl,
       apkSize: apkSize,
       pageUrl: (json['html_url'] as String?) ?? '',
-      publishedAt:
-          publishedRaw.isEmpty ? null : DateTime.tryParse(publishedRaw),
+      publishedAt: publishedRaw.isEmpty
+          ? null
+          : DateTime.tryParse(publishedRaw),
     );
   }
 
@@ -411,7 +487,9 @@ class UpdateService {
     }
     await dir.create(recursive: true);
     final safeName = info.version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
-    final target = File('${dir.path}${Platform.pathSeparator}LiteTavern-$safeName.apk');
+    final target = File(
+      '${dir.path}${Platform.pathSeparator}LiteTavern-$safeName.apk',
+    );
     final part = File('${target.path}.part');
     final expected = info.apkSize > 0 ? info.apkSize : 0;
 
@@ -440,7 +518,9 @@ class UpdateService {
 
     // 1) 并行测速：只读响应开头，超时/报错的源直接排除。
     final probes = await Future.wait(
-      candidates.take(6).map((source) => _probe(source, isCancelled: isCancelled)),
+      candidates
+          .take(6)
+          .map((source) => _probe(source, isCancelled: isCancelled)),
     );
     final ranked = probes.whereType<_Probe>().toList()
       ..sort((a, b) => b.bytesPerSecond.compareTo(a.bytesPerSecond));
@@ -483,9 +563,7 @@ class UpdateService {
         );
         final length = await part.length();
         if (expected > 0 && length < expected) {
-          throw UpdateCheckException(
-            '${source.label} 连接中断（/ 字节）',
-          );
+          throw UpdateCheckException('${source.label} 连接中断（/ 字节）');
         }
         if (length > 0) {
           lastError = null;
@@ -512,9 +590,7 @@ class UpdateService {
       throw const UpdateCheckException('下载到的文件是空的，稍后再试');
     }
     if (expected > 0 && downloaded < expected) {
-      throw UpdateCheckException(
-        '下载不完整（/ 字节），已下载的部分会保留，重试会接着下',
-      );
+      throw UpdateCheckException('下载不完整（/ 字节），已下载的部分会保留，重试会接着下');
     }
     if (lastError != null) {
       throw UpdateCheckException('下载失败：${_messageOf(lastError)}');
@@ -539,7 +615,9 @@ class UpdateService {
 
     http.StreamedResponse response;
     try {
-      response = await _client.send(request).timeout(const Duration(seconds: 20));
+      response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw const UpdateCheckException('连接超时');
     }
@@ -553,7 +631,9 @@ class UpdateService {
     final declared = response.contentLength;
     final total = expected > 0 ? expected : declared;
 
-    final sink = part.openWrite(mode: restart ? FileMode.write : FileMode.append);
+    final sink = part.openWrite(
+      mode: restart ? FileMode.write : FileMode.append,
+    );
     var received = restart ? 0 : start;
     var lastReported = -1;
     final stopwatch = Stopwatch()..start();
@@ -613,7 +693,9 @@ class UpdateService {
       ..headers['Range'] = 'bytes=0-65535';
     final stopwatch = Stopwatch()..start();
     try {
-      final response = await _client.send(request).timeout(const Duration(seconds: 5));
+      final response = await _client
+          .send(request)
+          .timeout(const Duration(seconds: 5));
       if (response.statusCode != 200 && response.statusCode != 206) return null;
       var got = 0;
       await for (final chunk in response.stream) {
@@ -648,5 +730,3 @@ class _Probe {
   final DownloadSource source;
   final double bytesPerSecond;
 }
-
-

@@ -623,28 +623,41 @@ void main() {
       );
     });
 
-    for (final leftover in <String>['builtin_bg_tatami', '', '   ']) {
-      final label = leftover.isEmpty
-          ? '空'
-          : leftover.trim().isEmpty
-          ? '空白'
-          : leftover.trim();
-      test('残留背景 id「$label」：默认 / 首页都回落图书馆', () {
+    test('残留和室 id：默认 / 首页都回落图书馆（移除场景映射）', () {
+      AppSettings.defaultBackgroundId = AppSettings.kRemovedBackgroundId;
+      AppSettings.homeBackgroundId = AppSettings.kRemovedBackgroundId;
+      expect(AppSettings.defaultBackgroundId, AppSettings.kDefaultBackgroundId);
+      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+    });
+
+    for (final leftover in <String>['', '   ']) {
+      final label = leftover.isEmpty ? '空' : '空白';
+      test('$label首页壁纸回落教室，空聊天默认仍回落图书馆', () {
         AppSettings.defaultBackgroundId = leftover;
         AppSettings.homeBackgroundId = leftover;
         expect(
           AppSettings.defaultBackgroundId,
           AppSettings.kDefaultBackgroundId,
         );
-        expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+        expect(
+          AppSettings.homeBackgroundId,
+          AppSettings.kDefaultHomeBackgroundId,
+        );
+        expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
       });
     }
 
-    test('默认聊天背景与首页壁纸都默认图书馆，并且独立保存', () {
+    test('默认聊天背景图书馆、首页壁纸教室，并且独立保存', () {
       expect(AppSettings.defaultBackgroundId, AppSettings.kDefaultBackgroundId);
-      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+      expect(
+        AppSettings.homeBackgroundId,
+        AppSettings.kDefaultHomeBackgroundId,
+      );
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
+
       AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
-      expect(AppSettings.homeBackgroundId, AppSettings.kDefaultBackgroundId);
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
       AppSettings.homeBackgroundId = 'builtin_bg_street';
       expect(AppSettings.defaultBackgroundId, 'builtin_bg_cafe');
     });
@@ -703,10 +716,23 @@ void main() {
   });
 
   group('I. 默认值契约', () {
-    test('AR 默认开，气泡 / 主题 JS 默认关', () {
+    test('AR / 富文本 / 气泡 JS / 主题 JS 默认全开', () {
       expect(AppSettings.advancedRenderingEnabled, isTrue);
-      expect(AppSettings.bubbleJavascriptEnabled, isFalse);
-      expect(AppSettings.themeJavascriptEnabled, isFalse);
+      expect(AppSettings.richTextEnabled, isTrue);
+      expect(AppSettings.bubbleJavascriptEnabled, isTrue);
+      expect(AppSettings.themeJavascriptEnabled, isTrue);
+    });
+
+    test('聊天默认图书馆、首页默认教室，并且互相独立', () {
+      expect(AppSettings.kDefaultBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.kDefaultHomeBackgroundId, 'builtin_bg_classroom');
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_library');
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
+
+      AppSettings.defaultBackgroundId = 'builtin_bg_cafe';
+      expect(AppSettings.homeBackgroundId, 'builtin_bg_classroom');
+      AppSettings.homeBackgroundId = 'builtin_bg_street';
+      expect(AppSettings.defaultBackgroundId, 'builtin_bg_cafe');
     });
   });
 
