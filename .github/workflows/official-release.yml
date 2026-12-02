@@ -186,12 +186,12 @@ jobs:
           notes=$(printf '%s\n' \
             "## v${version}" \
             "" \
-            "首页和对话恢复为 v0.47.0 的列表与气泡界面，不再使用卡片式布局。默认主题色仍是紫色。v0.48 / v0.49 的备份、回收站、语音输入、长期记忆、联网搜索和相册发图都还在。" \
+            "这一版把对外说明和安装体验补完整。界面仍是 v0.47.0 的列表首页和气泡对话，默认主题色仍是紫色。v0.48 / v0.49 的备份、回收站、语音输入、长期记忆、联网搜索和相册发图都还在。" \
             "" \
-            "- 发送框改为悬浮的圆角长条，发送键在长条里面，左右各留 32dp。" \
-            "- 富文本、高级前端渲染、气泡内 JS、主题脚本在未设置时默认开启。新手引导共 7 步，第 6 步可以选首页壁纸（默认教室），也可以关掉上述视觉效果（会失去沉浸感和大部分视觉效果）。聊天默认背景仍是图书馆。关掉高级渲染时，界面仍是原来的不透明 v0.47 样子。" \
-            "- 可以从相册上传聊天 / 首页壁纸，长按自己上传的图可删除。内置五个场景：图书馆、教室、咖啡馆、卧室、雨夜街道。" \
-            "- 打开对话时背景与气泡更稳，不再先闪白或铺错场景；带照片时顶栏和输入栏的磨砂更省，键盘弹出时背景不再被裁切。" \
+            "- 关于页和隐私说明写清了数据流向：角色和对话存在本机，发送消息时才会交给你配置的模型服务商；应用本身不做统计上报。系统云备份不会带走 API Key，换手机请用应用内备份（建议加密）。" \
+            "- 本地 / 局域网模型（例如 Ollama）可以只填地址、不填 Key 就能开聊。" \
+            "- 对外名称统一为 LiteTavern。" \
+            "- 使用更新的 Android NDK，方便在 16KB 内存页的设备上安装运行。官网补充了旁加载安装说明（允许安装未知应用、选对架构）。" \
             "" \
             "本版本按 CPU 架构分成三个安装包，请下载与手机匹配的那个（官网会自动判断，也可手动选择）：" \
             "- LiteTavern-${version}-arm64-v8a.apk：64 位 ARM（绝大多数手机）" \
@@ -201,7 +201,7 @@ jobs:
             "不同架构的 versionCode 由 Flutter 自动错开。如果某个旧版本只有合并包，应用和官网仍会回退下载那个。")
           # --latest=true, not --prerelease: this is the official Latest.
           # GitHub will move the Latest pointer from the previous formal
-          # release (currently v0.47.0). That is intended. Existing assets
+          # release (currently v0.51.0). That is intended. Existing assets
           # on older releases are left untouched.
           # --target pins the tag to this build's commit, not just "main".
           gh release create "$tag" \

@@ -1,6 +1,6 @@
 # LiteTavern
 
-> 简洁、克制的 Android AI 角色扮演客户端。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。当前版本 **v0.51.0**。
+> 简洁、克制的 Android AI 角色扮演客户端。兼容 SillyTavern 角色卡与世界书，直连任意 OpenAI 兼容接口。当前版本 **v0.52.0**。
 
 [![Release](https://img.shields.io/github/v/release/Alorith-H/LiteTavern?sort=semver&label=Release)](https://github.com/Alorith-H/LiteTavern/releases)
 [![Site](https://img.shields.io/badge/site-alorith--h.github.io-111111)](https://alorith-h.github.io/LiteTavern/)
@@ -81,9 +81,9 @@ v0.51.0 还带上了这些：
 
 官网：[alorith-h.github.io/LiteTavern](https://alorith-h.github.io/LiteTavern/)。安装包按手机架构分成三个，官网会自动判断，也可以手动选择。也可以在 [Releases](https://github.com/Alorith-H/LiteTavern/releases) 下载：
 
-- `LiteTavern-0.51.0-arm64-v8a.apk`：64 位 ARM（绝大多数手机）
-- `LiteTavern-0.51.0-armeabi-v7a.apk`：32 位 ARM
-- `LiteTavern-0.51.0-x86_64.apk`：64 位 x86（模拟器等）
+- `LiteTavern-0.52.0-arm64-v8a.apk`：64 位 ARM（绝大多数手机）
+- `LiteTavern-0.52.0-armeabi-v7a.apk`：32 位 ARM
+- `LiteTavern-0.52.0-x86_64.apk`：64 位 x86（模拟器等）
 
 旧的正式版如果只有一个 `app-release.apk`，官网和应用内更新会回退下载那个。
 

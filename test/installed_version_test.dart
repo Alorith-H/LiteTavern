@@ -117,7 +117,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(helpRow, findsOneWidget);
-      expect(find.text('版本 v0.51.0 · 重看新手引导 · 作者 Alorith'), findsNothing);
+      expect(find.text('版本 v0.52.0 · 重看新手引导 · 作者 Alorith'), findsNothing);
     });
 
     testWidgets('帮助与关于子页、关于弹窗和页脚都显示四段版号', (tester) async {
@@ -128,7 +128,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('当前 v0.50.0.8 · 有新版本时直接下载安装'), findsOneWidget);
-      expect(find.text('当前 v0.51.0 · 有新版本时直接下载安装'), findsNothing);
+      expect(find.text('当前 v0.52.0 · 有新版本时直接下载安装'), findsNothing);
 
       final aboutRow = find.text('版本 v0.50.0.8 · 作者 Alorith');
       await tester.scrollUntilVisible(
@@ -138,12 +138,12 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(aboutRow, findsOneWidget);
-      expect(find.text('版本 v0.51.0 · 作者 Alorith'), findsNothing);
+      expect(find.text('版本 v0.52.0 · 作者 Alorith'), findsNothing);
 
       await tester.tap(aboutRow);
       await tester.pumpAndSettle();
       expect(find.text('版本 v0.50.0.8'), findsOneWidget);
-      expect(find.text('版本 v0.51.0'), findsNothing);
+      expect(find.text('版本 v0.52.0'), findsNothing);
 
       await tester.tap(find.text('关掉'));
       await tester.pumpAndSettle();
@@ -156,7 +156,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(footer, findsOneWidget);
-      expect(find.text('LiteTavern v0.51.0'), findsNothing);
+      expect(find.text('LiteTavern v0.52.0'), findsNothing);
     });
   });
 
@@ -176,7 +176,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('当前 v0.50.0.8 已经是最新版本。'), findsOneWidget);
-      expect(find.text('当前 v0.51.0 已经是最新版本。'), findsNothing);
+      expect(find.text('当前 v0.52.0 已经是最新版本。'), findsNothing);
     });
 
     testWidgets('有新版本：当前与新版都显示正确版号', (tester) async {
@@ -270,7 +270,7 @@ void main() {
       AppInfo.setInstalledVersionForTest('0.50.0.8');
       expect(kInstalledVersion, '0.50.0.8');
       expect(AppInfo.installedVersion, '0.50.0.8');
-      expect(kAppVersion, '0.51.0');
+      expect(kAppVersion, '0.52.0');
     });
   });
 }

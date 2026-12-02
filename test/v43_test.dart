@@ -13,15 +13,21 @@ void main() {
     await AppSettings.init();
   });
 
-  test('当前版本 0.51.0 登记了恢复原界面的说明', () {
-    expect(kAppVersion, '0.51.0');
+  test('当前版本 0.52.0 登记了版本说明', () {
+    expect(kAppVersion, '0.52.0');
     final entry = whatsNewFor(kAppVersion);
     expect(entry, isNotNull);
-    expect(entry!.version, '0.51.0');
-    expect(whatsNewFor('0.51.0'), entry);
+    expect(entry!.version, '0.52.0');
+    expect(whatsNewFor('0.52.0'), entry);
     expect(entry.title, isNotEmpty);
     expect(entry.bullets, isNotEmpty);
     expect(entry.bullets.length, lessThanOrEqualTo(5));
+
+    // 上一版的说明仍然保留，回看时不至于空白。
+    final previous = whatsNewFor('0.51.0');
+    expect(previous, isNotNull);
+    expect(previous!.version, '0.51.0');
+    expect(previous.bullets, isNotEmpty);
     expect(whatsNewFor('0.50.0'), isNull);
   });
 
@@ -42,12 +48,12 @@ void main() {
     expect(AppSettings.lastSeenVersion, isNull);
     final entry = pendingWhatsNew();
     expect(entry, isNotNull);
-    expect(entry!.version, '0.51.0');
-    await markWhatsNewSeen('0.51.0');
+    expect(entry!.version, '0.52.0');
+    await markWhatsNewSeen('0.52.0');
     expect(pendingWhatsNew(), isNull);
     await markWhatsNewSeen('');
     expect(AppSettings.lastSeenVersion, isNull);
-    expect(pendingWhatsNew()?.version, '0.51.0');
+    expect(pendingWhatsNew()?.version, '0.52.0');
   });
 
   test('lastSeenVersion 可以清空', () async {
@@ -55,8 +61,8 @@ void main() {
     expect(AppSettings.lastSeenVersion, '0.42.0');
     await markWhatsNewSeen('');
     expect(AppSettings.lastSeenVersion, isNull);
-    // 清空后当前版本（0.51.0）的说明会再次提示。
-    expect(pendingWhatsNew()?.version, '0.51.0');
+    // 清空后当前版本（0.52.0）的说明会再次提示。
+    expect(pendingWhatsNew()?.version, '0.52.0');
   });
 
   testWidgets('弹窗显示标题与要点，点「知道了」记为已读', (tester) async {

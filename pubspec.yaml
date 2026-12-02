@@ -2,7 +2,7 @@ name: litetavern
 description: "LiteTavern — 简洁的 AI 角色扮演聊天 App"
 publish_to: 'none'
 
-version: 0.51.0+81
+version: 0.52.0+86
 
 environment:
   sdk: ^3.13.5

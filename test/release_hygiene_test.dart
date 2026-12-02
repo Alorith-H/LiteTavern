@@ -92,16 +92,16 @@ void main() {
   });
 
   group('版本号保持发布版', () {
-    test('pubspec 与 kAppVersion 未被本次打磨改动', () {
+    test('pubspec 与 kAppVersion 在最新正式版保持一致', () {
       final pubspec = read('pubspec.yaml');
       expect(
         RegExp(
-          r'^version:\s*0\.51\.0\+81\s*$',
+          r'^version:\s*0\.52\.0\+86\s*$',
           multiLine: true,
         ).hasMatch(pubspec),
         isTrue,
       );
-      expect(read('lib/app_info.dart'), contains("kAppVersion = '0.51.0'"));
+      expect(read('lib/app_info.dart'), contains("kAppVersion = '0.52.0'"));
     });
   });
 }

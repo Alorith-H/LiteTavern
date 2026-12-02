@@ -17,6 +17,15 @@ class WhatsNewEntry {
 /// 最近几次更新的说明。只保留用户能感知的变化，不写内部实现。
 const List<WhatsNewEntry> kWhatsNew = <WhatsNewEntry>[
   WhatsNewEntry(
+    version: '0.52.0',
+    title: '说明更清楚，本地模型更好接',
+    bullets: <String>[
+      '关于页和隐私说明把数据流向写清楚了：对话存在本机，发消息时才交给你配置的模型。系统云备份不会带走 API Key。',
+      '本地 / 局域网模型（比如 Ollama）可以只填地址、不填 Key 就能开聊。',
+      '对外名称统一为 LiteTavern。',
+    ],
+  ),
+  WhatsNewEntry(
     version: '0.51.0',
     title: '熟悉的界面回来了',
     bullets: <String>[
