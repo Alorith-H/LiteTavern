@@ -146,8 +146,9 @@ abstract final class FrostedContentFade {
   static const double topFadeLength = 72;
 
   /// 输入栏保留区上沿往上、内容开始变透明的尾巴长度（dp）。
-  /// 旧 scrim 只有 28dp，末条气泡仍像硬矩形；这里拉到 96dp。
-  static const double bottomFadeLength = 96;
+  /// 旧的底部 scrim 只有 28dp，末条气泡贴在硬边上；48dp 足够把交界
+  /// 揉进输入胶囊，又不会把最后一条消息的文字和 token 行一起淡掉。
+  static const double bottomFadeLength = 48;
 
   /// 给消息列表套渐隐遮罩。关闭时直接返回 child，不建 ShaderMask。
   static Widget wrap({
@@ -232,8 +233,9 @@ abstract final class FrostedContentFade {
 /// 实时 sigma 32 [BackdropFilter]，避免首帧和没有照片的主题变透明。
 ///
 /// 带的外缘用 [ShaderMask] + [BlendMode.dstIn] 把「模糊 + 着色」当成一个
-/// 整体做 alpha 渐隐：实心区保持完全不透明，[fadeLength] 内一路淡到全透明，
-/// 让磨砂霜面本身融进照片，而不是在 ClipRect 边缘留下一条硬模糊线。
+/// 整体做 alpha 渐隐：实心区保持完全不透明，[fade]（缺省 [fadeLength]）
+/// 内一路淡到全透明，让磨砂霜面本身融进照片，而不是在 ClipRect 边缘
+/// 留下一条硬模糊线。
 class FrostedChromeBand extends StatelessWidget {
   const FrostedChromeBand({
     super.key,
@@ -242,6 +244,7 @@ class FrostedChromeBand extends StatelessWidget {
     this.top,
     this.bottom,
     this.solidAtTop = true,
+    this.fade,
     this.frostedScene,
     this.screenSize,
   });
@@ -249,7 +252,8 @@ class FrostedChromeBand extends StatelessWidget {
   /// 实心区之后（[solidAtTop] 为 false 时是之前）的霜面渐隐长度（dp）。
   ///
   /// 旧 scrim 的 tint 只有 24 / 28dp，模糊却一直保持到 ClipRect 硬边，
-  /// 所以照片上会出现一条硬横线。这里把模糊和着色一起拉到 96dp 渐隐。
+  /// 所以照片上会出现一条硬横线。这里把模糊和着色一起拉到 96dp 渐隐；
+  /// 这是默认 / 顶栏带长度，底部带可用 [fade] 传内容渐隐的 48dp。
   static const double fadeLength = 96;
 
   final double height;
@@ -260,6 +264,12 @@ class FrostedChromeBand extends StatelessWidget {
   /// true：带顶是实心霜面，往下渐隐（顶栏带）。
   /// false：带顶透明，往底部实心霜面渐隐（输入栏带）。
   final bool solidAtTop;
+
+  /// 本条带的渐隐长度；null 时用 [fadeLength]（顶栏默认 96）。
+  ///
+  /// 底部带只盖输入栏保留区 + 短渐隐，不应继续用 96dp 的顶栏尾巴，
+  /// 否则磨砂霜面仍会压住末条气泡的文字。
+  final double? fade;
 
   /// 预模糊的整窗壁纸。非空时走「裁剪窗口」路径，不建 [BackdropFilter]。
   final ui.Image? frostedScene;
@@ -315,10 +325,12 @@ class FrostedChromeBand extends StatelessWidget {
   static LinearGradient maskGradient({
     required double height,
     required bool solidAtTop,
+    double? fade,
   }) {
+    final effectiveFade = fade ?? fadeLength;
     final fadeFraction = height <= 0
         ? 0.0
-        : (fadeLength / height).clamp(0.0, 1.0).toDouble();
+        : (effectiveFade / height).clamp(0.0, 1.0).toDouble();
     final solidFraction = 1.0 - fadeFraction;
     if (solidAtTop) {
       return LinearGradient(
@@ -378,6 +390,7 @@ class FrostedChromeBand extends StatelessWidget {
           shaderCallback: (bounds) => maskGradient(
             height: height,
             solidAtTop: solidAtTop,
+            fade: fade,
           ).createShader(bounds),
           child: ClipRect(child: material),
         ),

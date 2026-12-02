@@ -59,6 +59,7 @@ import '../services/user_personas.dart';
 import '../services/world_info_engine.dart';
 import '../widgets/chat_html_overlay.dart';
 import '../widgets/chat_search_sheet.dart';
+import '../widgets/composer_action_menu.dart';
 import '../widgets/message_trash_sheet.dart';
 import '../widgets/html_bubble_image.dart';
 import '../widgets/html_message_view.dart';
@@ -183,9 +184,6 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-/// 输入栏「+」菜单里的动作：相册 + 当前助手模式的快捷动作。
-enum _ComposerAction { album, impersonate, suggestions }
-
 class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   CharacterCard? _card;
 
@@ -258,6 +256,9 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final GlobalKey _floatingBarKey = GlobalKey();
   double? _floatingBarHeight;
 
+  /// 「+」按钮的锚点：自定义动作卡从它上方弹出。
+  final GlobalKey _composerAddKey = GlobalKey();
+
   /// 尚未测到高度时的保守估计（不含底部安全区）。
   static const double _floatingBarFallbackHeight = 78;
 
@@ -282,7 +283,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   static const double _listTopGapBelowHeader = 24;
 
   /// AR 开时最后一条气泡 / test-model 标签与输入栏保留区之间的额外空隙。
-  static const double _listBottomGapAboveComposer = 28;
+  ///
+  /// 与 [FrostedContentFade.bottomFadeLength] 对齐：48dp 渐隐 + 12dp
+  /// 呼吸位，最后一条气泡和 token 行完全落在磨砂带的不透明区里。
+  static const double _listBottomGapAboveComposer = 60;
 
   List<MemoryFact> _memories = const [];
   bool _listening = false;
@@ -4211,11 +4215,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         (_floatingBarFallbackHeight + media.padding.bottom);
     // AR 开时在输入栏保留区之上再留一段空隙，让末条气泡和 test-model
     // 标签停在胶囊上方，由底部 scrim 接住这段过渡。AR 关保持 v0.47 的 +12。
-    final listBottomPadding =
-        composerReserve +
-        keyboardInset +
-        (frostedChrome ? _listBottomGapAboveComposer : 12.0);
-    final htmlBottomInset = composerReserve + keyboardInset;
+    // HTML / 原生气泡沿用同一段 gap，避免比列表更贴底。
+    final listGap = frostedChrome ? _listBottomGapAboveComposer : 12.0;
+    final listBottomPadding = composerReserve + keyboardInset + listGap;
+    final htmlBottomInset = composerReserve + keyboardInset + listGap;
     // 顶栏盒子底边（不含状态栏）与列表顶部留白。首颗完整气泡要明显低于
     // 顶栏胶囊，列表滚到最顶时也不能钻进 pills 后面。
     final headerBoxBottom =
@@ -4610,8 +4613,10 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     );
   }
 
-  /// 底部 scrim 带：输入栏保留区是实心霜面，再往上用 96dp 让模糊与
-  /// 浅 tint 一起渐隐。不能铺实色长条，否则照片底部会变成一块深色矩形。
+  /// 底部 scrim 带：输入栏保留区是实心霜面，再往上用内容渐隐同款的
+  /// 48dp 让模糊与浅 tint 一起渐隐（不再沿用顶栏的 96dp）。不能铺实色
+  /// 长条，否则照片底部会变成一块深色矩形，也不能把末条气泡的文字
+  /// 和 token 行一起罩进霜面。
   /// 有预模糊壁纸时这条带只裁整窗壁纸的对应位置：`bottom` 只移动窗口，
   /// 模糊图仍按全屏 cover + center 对齐，键盘弹起时壁纸不会重新取景。
   /// 没有时同样回落到实时 BackdropFilter。输入胶囊自身不叠模糊。
@@ -4623,11 +4628,12 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     ui.Image? frostedScene,
     Size? screenSize,
   }) {
-    final height = composerReserve + FrostedChromeBand.fadeLength;
+    final height = composerReserve + FrostedContentFade.bottomFadeLength;
     return FrostedChromeBand(
       bottom: keyboardInset,
       height: height,
       solidAtTop: false,
+      fade: FrostedContentFade.bottomFadeLength,
       frostedScene: frostedScene,
       screenSize: screenSize,
       gradient: LinearGradient(
@@ -4638,7 +4644,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
           color.withValues(alpha: 0.08),
           color.withValues(alpha: 0.06),
         ],
-        stops: [0, FrostedChromeBand.fadeLength / height, 1],
+        stops: [0, FrostedContentFade.bottomFadeLength / height, 1],
       ),
     );
   }
@@ -6211,37 +6217,24 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
     final row = Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        PopupMenuButton<_ComposerAction>(
-          enabled: !busy,
-          tooltip: '添加',
-          offset: const Offset(0, -8),
-          onSelected: (action) {
-            switch (action) {
-              case _ComposerAction.album:
-                _pickChatImage();
-                break;
-              case _ComposerAction.impersonate:
-                _impersonate();
-                break;
-              case _ComposerAction.suggestions:
-                _suggestReplies();
-                break;
-            }
-          },
-          itemBuilder: (context) => _composerMenuItems(scheme),
-          child: Container(
+        IconButton(
+          key: _composerAddKey,
+          onPressed: busy ? null : _openComposerActionMenu,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints.tightFor(
             width: _composerControlSize,
             height: _composerControlSize,
-            decoration: BoxDecoration(
-              color: busy ? disabledFill : controlFill,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.add,
-              size: 20,
-              color: busy ? onGlassVariant.withValues(alpha: 0.4) : onGlass,
-            ),
           ),
+          tooltip: '添加',
+          style: IconButton.styleFrom(
+            backgroundColor: controlFill,
+            foregroundColor: onGlass,
+            disabledBackgroundColor: disabledFill,
+            disabledForegroundColor: onGlassVariant.withValues(alpha: 0.4),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: const CircleBorder(),
+          ),
+          icon: const Icon(Icons.add, size: 20),
         ),
         Expanded(
           child: TextField(
@@ -6349,73 +6342,36 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   /// 「+」菜单：相册常驻，助手快捷动作跟随 AssistMode。
-  List<PopupMenuEntry<_ComposerAction>> _composerMenuItems(ColorScheme scheme) {
-    final busy = _generating || _summarizing;
-    return [
-      PopupMenuItem(
-        value: _ComposerAction.album,
-        enabled: !busy,
-        child: Tooltip(
-          message: '从相册添加图片',
-          child: Row(
-            children: [
-              Icon(
-                Icons.image_outlined,
-                size: 20,
-                color: scheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 12),
-              const Text('从相册添加图片'),
-            ],
-          ),
-        ),
-      ),
-      if (AppSettings.assistMode == AssistMode.impersonate)
-        PopupMenuItem(
-          value: _ComposerAction.impersonate,
-          enabled: !(_impersonating || busy),
-          child: Tooltip(
-            message: '替我说一句',
-            child: Row(
-              children: [
-                if (_impersonating)
-                  const SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                else
-                  Icon(
-                    Icons.record_voice_over_outlined,
-                    size: 20,
-                    color: scheme.onSurfaceVariant,
-                  ),
-                const SizedBox(width: 12),
-                const Text('替我说一句'),
-              ],
-            ),
-          ),
-        ),
-      if (AppSettings.assistMode == AssistMode.suggestions)
-        PopupMenuItem(
-          value: _ComposerAction.suggestions,
-          enabled: !(_suggesting || busy),
-          child: Tooltip(
-            message: '生成建议回复',
-            child: Row(
-              children: [
-                Icon(
-                  Icons.auto_awesome,
-                  size: 20,
-                  color: scheme.onSurfaceVariant,
-                ),
-                const SizedBox(width: 12),
-                const Text('生成建议回复'),
-              ],
-            ),
-          ),
-        ),
-    ];
+  /// 动作列表仍由聊天页组装，弹层只负责一张锚定在 + 上方的动作卡。
+  Future<void> _openComposerActionMenu() {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final scene = _sceneBackgroundActive;
+    final glassDark = dark || (AppSettings.advancedRenderingEnabled && scene);
+    final items = buildComposerActionItems(
+      assistMode: AppSettings.assistMode,
+      busy: _generating || _summarizing,
+      impersonating: _impersonating,
+      suggesting: _suggesting,
+    );
+    return showComposerActionMenu<ComposerAction>(
+      context: context,
+      anchorKey: _composerAddKey,
+      items: items,
+      dark: glassDark,
+      onSelected: (action) {
+        switch (action) {
+          case ComposerAction.album:
+            _pickChatImage();
+            break;
+          case ComposerAction.impersonate:
+            _impersonate();
+            break;
+          case ComposerAction.suggestions:
+            _suggestReplies();
+            break;
+        }
+      },
+    );
   }
 
   /// 胶囊内的发送钮：生成中红色停止；否则黑色上箭头（空输入变灰）。

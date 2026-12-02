@@ -1126,14 +1126,35 @@ void main() {
       expect(bottom.stops![1], closeTo(96 / 160, 0.0001));
     });
 
-    test('聊天页源码：两带共用 fadeLength，不再用 24/28 短尾巴', () {
+    test('霜面带可传短 fade：底带 48dp 只罩输入保留区 + 短尾巴', () {
+      expect(FrostedContentFade.bottomFadeLength, 48);
+      final bottom = FrostedChromeBand.maskGradient(
+        height: 160,
+        solidAtTop: false,
+        fade: FrostedContentFade.bottomFadeLength,
+      );
+      expect(bottom.stops![1], closeTo(48 / 160, 0.0001));
+      // 默认（顶带）仍是 96。
+      final defaultBottom = FrostedChromeBand.maskGradient(
+        height: 160,
+        solidAtTop: false,
+      );
+      expect(defaultBottom.stops![1], closeTo(96 / 160, 0.0001));
+    });
+
+    test('聊天页源码：顶带用 band 96、底带用内容 48，不再用 24/28 短尾巴', () {
       final source = File('lib/screens/chat_screen.dart').readAsStringSync();
       expect(source, isNot(contains('_topScrimFade')));
       expect(source, isNot(contains('_bottomScrimFade')));
+      expect(source, contains('FrostedChromeBand.fadeLength'));
+      expect(source, contains('FrostedContentFade.bottomFadeLength'));
+      // 底带必须同时用内容渐隐做高度、渐隐长度和 gradient stop。
       expect(
-        RegExp(r'FrostedChromeBand\.fadeLength').allMatches(source).length,
-        greaterThanOrEqualTo(2),
+        source,
+        contains('composerReserve + FrostedContentFade.bottomFadeLength'),
       );
+      expect(source, contains('fade: FrostedContentFade.bottomFadeLength'));
+      expect(source, contains('FrostedContentFade.bottomFadeLength / height'));
       expect(source, contains('solidAtTop: true'));
       expect(source, contains('solidAtTop: false'));
       // AR 关时两条带仍不会入 Stack。
@@ -1170,7 +1191,7 @@ void main() {
     expect(FrostedContentFade.topFadeLength, greaterThan(24));
     expect(FrostedContentFade.bottomFadeLength, greaterThan(28));
     expect(FrostedContentFade.topFadeLength, 72);
-    expect(FrostedContentFade.bottomFadeLength, 96);
+    expect(FrostedContentFade.bottomFadeLength, 48);
 
     const bounds = Rect.fromLTWH(0, 0, 400, 2000);
     final g = FrostedContentFade.maskGradient(
@@ -1188,6 +1209,9 @@ void main() {
     // 顶栏盒子以上透明，输入栏保留区内透明
     expect(stops[1], closeTo(200 / 2000, 0.0001));
     expect(stops[4], closeTo((2000 - 160) / 2000, 0.0001));
+    // 底部实心区在保留区上沿再往上 48dp 结束，不再把末条气泡的
+    // 文字 / token 行淡掉。
+    expect(stops[3], closeTo((2000 - 160 - 48) / 2000, 0.0001));
 
     // wrap 关闭时不建 ShaderMask
     const child = SizedBox();
@@ -1207,6 +1231,49 @@ void main() {
     );
     expect(on, isA<ShaderMask>());
     expect((on as ShaderMask).blendMode, BlendMode.dstIn);
+  });
+
+  test('聊天页源码：底部留白 ≥ 内容渐隐 + 8，HTML inset 跟随同一 gap', () {
+    final source = File('lib/screens/chat_screen.dart').readAsStringSync();
+    final gapMatch = RegExp(r'_listBottomGapAboveComposer\s*=\s*([0-9.]+)')
+        .firstMatch(source);
+    expect(gapMatch, isNotNull);
+    final listGap = double.parse(gapMatch!.group(1)!);
+    expect(listGap, 60);
+    expect(
+      listGap,
+      greaterThanOrEqualTo(FrostedContentFade.bottomFadeLength + 8),
+    );
+    // 不是 96-class 的空井。
+    expect(listGap, lessThan(96));
+
+    // AR 关仍走 v0.47 的 +12，AR 开才用上面的 gap。
+    expect(
+      source,
+      contains(
+        'final listGap = frostedChrome ? _listBottomGapAboveComposer : 12.0;',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        'final listBottomPadding = composerReserve + keyboardInset + listGap;',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        'final htmlBottomInset = composerReserve + keyboardInset + listGap;',
+      ),
+    );
+
+    // 底 scrim 的高度 / mask 都跟内容渐隐的 48 走。
+    expect(
+      source,
+      contains('composerReserve + FrostedContentFade.bottomFadeLength'),
+    );
+    expect(source, contains('fade: FrostedContentFade.bottomFadeLength'));
+    expect(source, contains('FrostedContentFade.bottomFadeLength / height'));
   });
 
   test('聊天页源码：AR 开才套 ShaderMask，不在照片上铺深色矩形', () {

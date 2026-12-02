@@ -441,7 +441,7 @@ void main() {
       );
       expect(
         source,
-        contains('htmlBottomInset = composerReserve + keyboardInset'),
+        contains('htmlBottomInset = composerReserve + keyboardInset + listGap'),
       );
       expect(source, contains('bottom: keyboardInset,'));
       // 背景 / body 高度不能减去键盘高度；媒体尺寸保持整窗。
