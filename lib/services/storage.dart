@@ -1869,8 +1869,55 @@ class AppSettings {
       : _sp.setString(_kWebSearchEndpoint, v.trim());
   static const _kWebSearchEndpoint = 'web_search_endpoint';
 
+  /// 这个接口是否必须带 API Key。
+  ///
+  /// 本地 / 局域网模型（Ollama 等）通常不校验 Key；只要地址明显指向本机、
+  /// 私有网段、`.local` 主机名，或用了 Ollama 默认端口 11434，就视为不需要 Key。
+  /// 其余地址（公网服务商）一律需要。
+  static bool endpointRequiresApiKey(String baseUrl) {
+    final raw = baseUrl.trim();
+    if (raw.isEmpty) return true;
+    // 用户常常只填 `192.168.0.10:11434/v1`（没有 scheme），补一个 http://
+    // 再解析，避免 Uri.tryParse 把冒号当成 scheme 分隔符。
+    final hasScheme = raw.contains('://');
+    final uri = Uri.tryParse(hasScheme ? raw : 'http://$raw');
+    if (uri == null) return true;
+    final host = uri.host.toLowerCase();
+    if (host.isEmpty) return true;
+    if (_isLocalHost(host)) return false;
+    if (host.endsWith('.local')) return false;
+    if (_isPrivateIpv4(host)) return false;
+    if (uri.port == 11434) return false;
+    return true;
+  }
+
+  static bool _isLocalHost(String host) =>
+      host == 'localhost' ||
+      host == '127.0.0.1' ||
+      host == '::1' ||
+      host == '0.0.0.0';
+
+  static bool _isPrivateIpv4(String host) {
+    final parts = host.split('.');
+    if (parts.length != 4) return false;
+    final octets = <int>[];
+    for (final part in parts) {
+      if (part.isEmpty || part.length > 3) return false;
+      final value = int.tryParse(part);
+      if (value == null || value < 0 || value > 255) return false;
+      octets.add(value);
+    }
+    if (octets[0] == 10) return true;
+    if (octets[0] == 172 && octets[1] >= 16 && octets[1] <= 31) return true;
+    if (octets[0] == 192 && octets[1] == 168) return true;
+    return false;
+  }
+
+  /// 聊天等出网功能是否已配置：地址必填；公网服务商还需要 Key，
+  /// 本地 / 局域网模型（Ollama）可以只填地址。
   static bool get apiConfigured =>
-      baseUrl.trim().isNotEmpty && apiKey.trim().isNotEmpty;
+      baseUrl.trim().isNotEmpty &&
+      (apiKey.trim().isNotEmpty || !endpointRequiresApiKey(baseUrl));
 }
 
 /// 会话增量存储的进程内状态（v0.42.0）。

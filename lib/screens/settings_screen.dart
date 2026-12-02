@@ -1716,7 +1716,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         onTap: _showAbout,
       ),
       const SizedBox(height: 10),
-      const _SubLine('聊天记录、角色卡、配置都只存在这台手机里，卸载应用会一起删除。'),
+      const _SubLine('聊天记录、角色卡、配置保存在这台手机；发消息时会交给你配置的模型服务商。详见「关于」里的隐私说明。'),
       // 版本号本身也是隐藏入口（v0.44.2）：连续点 5 下解锁内容开关，
       // 平时看起来只是页脚的一行小字。
       Center(
@@ -2089,7 +2089,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                '一个装在自己手机里的角色扮演聊天应用。角色、对话和设置都留在本机，不经过任何服务器。',
+                '轻酒馆是一个装在自己手机里的角色扮演聊天应用。角色卡、对话和设置都保存在本机；发送消息时，内容才会交给你自己配置的模型服务商。应用不会把数据发到我们的服务器，也没有统计分析。',
                 style: const TextStyle(fontSize: AppType.body, height: 1.5),
               ),
               const SizedBox(height: 12),
@@ -2098,7 +2098,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: Icons.public_outlined,
                 label: '官网',
                 detail: 'alorith-h.github.io/LiteTavern',
-                url: 'https://alorith-h.github.io/LiteTavern/',
+                url: kOfficialSiteUrl,
               ),
               _aboutLink(
                 ctx,
@@ -2106,6 +2106,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 label: '源代码',
                 detail: 'github.com/Alorith-H/LiteTavern',
                 url: 'https://github.com/Alorith-H/LiteTavern',
+              ),
+              _aboutLink(
+                ctx,
+                icon: Icons.privacy_tip_outlined,
+                label: '隐私说明',
+                detail: '哪些数据留在本机，哪些会按你的配置离开',
+                url: kPrivacyPolicyUrl,
               ),
               const SizedBox(height: 12),
               Text(

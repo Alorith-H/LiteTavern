@@ -16,7 +16,9 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.alorith.litetavern"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = "27.0.12077973"
+    // Flutter 3.47 default. NDK r28 aligns native libs for 16KB page-size
+    // devices (Android 15+). Do not pin an older NDK without a documented reason.
+    ndkVersion = "28.2.13676358"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -24,7 +26,6 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.alorith.litetavern"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

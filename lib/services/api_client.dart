@@ -19,22 +19,20 @@ Map<String, dynamic> buildChatRequestBody({
   bool includeUsage = false,
   SamplingParams sampling = const SamplingParams(),
   List<Map<String, dynamic>>? tools,
-}) =>
-    {
-      'model': model,
-      'messages': messages.map((m) => m.toJson()).toList(),
-      'stream': stream,
-      'temperature': temperature,
-      'top_p': topP,
-      if (maxTokens > 0) 'max_tokens': maxTokens,
-      if (stream && includeUsage)
-        'stream_options': {'include_usage': true},
-      if (tools != null && tools.isNotEmpty) ...{
-        'tools': tools,
-        'tool_choice': 'auto',
-      },
-      ...sampling.toBodyFields(),
-    };
+}) => {
+  'model': model,
+  'messages': messages.map((m) => m.toJson()).toList(),
+  'stream': stream,
+  'temperature': temperature,
+  'top_p': topP,
+  if (maxTokens > 0) 'max_tokens': maxTokens,
+  if (stream && includeUsage) 'stream_options': {'include_usage': true},
+  if (tools != null && tools.isNotEmpty) ...{
+    'tools': tools,
+    'tool_choice': 'auto',
+  },
+  ...sampling.toBodyFields(),
+};
 
 /// 组装摘要 / 生成角色卡等一次性请求体（纯函数，单测直接打这里）。
 /// v0.9.0：与聊天同走激活预设的完整参数集（temperature / top_p +
@@ -47,19 +45,18 @@ Map<String, dynamic> buildSummaryRequestBody({
   required double topP,
   required int maxTokens,
   SamplingParams sampling = const SamplingParams(),
-}) =>
-    {
-      'model': model,
-      'messages': [
-        {'role': 'system', 'content': system},
-        {'role': 'user', 'content': user},
-      ],
-      'stream': true,
-      'temperature': temperature,
-      'top_p': topP,
-      'max_tokens': maxTokens,
-      ...sampling.toBodyFields(),
-    };
+}) => {
+  'model': model,
+  'messages': [
+    {'role': 'system', 'content': system},
+    {'role': 'user', 'content': user},
+  ],
+  'stream': true,
+  'temperature': temperature,
+  'top_p': topP,
+  'max_tokens': maxTokens,
+  ...sampling.toBodyFields(),
+};
 
 /// OpenAI 兼容 API 流式客户端（支持取消）。
 class ApiClient {
@@ -70,6 +67,15 @@ class ApiClient {
   /// 这里主动截断，避免内存被撑爆或 UI 长时间卡住。
   static const int maxResponseBytes = 8 * 1024 * 1024; // 8MB
   static const int maxStreamChars = 2000000; // 单次流式累积 200 万字符
+
+  /// 只有填了 Key 才附带 Authorization。
+  ///
+  /// 本地 / 局域网服务（Ollama 等）不校验 Key，部分实现甚至会拒绝空的
+  /// `Bearer ` 头，所以不要无条件加这个 header。
+  static Map<String, String> authHeaders(String apiKey) {
+    final key = apiKey.trim();
+    return key.isEmpty ? const {} : {'Authorization': 'Bearer $key'};
+  }
 
   /// 读取整段响应体，超过 [maxBytes] 时返回 null（不抛异常）。
   Future<String?> _readLimited(
@@ -116,15 +122,15 @@ class ApiClient {
       final uri = Uri.parse('${_trimSlash(baseUrl)}/chat/completions');
 
       Map<String, dynamic> buildBody(bool includeUsage) => buildChatRequestBody(
-            model: model,
-            messages: messages,
-            stream: stream,
-            temperature: temperature,
-            topP: topP,
-            maxTokens: maxTokens,
-            includeUsage: includeUsage,
-            sampling: sampling,
-          );
+        model: model,
+        messages: messages,
+        stream: stream,
+        temperature: temperature,
+        topP: topP,
+        maxTokens: maxTokens,
+        includeUsage: includeUsage,
+        sampling: sampling,
+      );
 
       // 请求带 stream_options 收集 usage；若 provider 因该字段报 400，
       // 去掉后静默重试一次（不弹错误给用户）。非流式不带该字段。
@@ -133,7 +139,7 @@ class ApiClient {
       while (true) {
         final request = http.Request('POST', uri);
         request.headers['Content-Type'] = 'application/json';
-        request.headers['Authorization'] = 'Bearer $apiKey';
+        request.headers.addAll(authHeaders(apiKey));
         request.body = jsonEncode(buildBody(includeUsage));
         final r = await client
             .send(request)
@@ -295,18 +301,21 @@ class ApiClient {
       final uri = Uri.parse('${_trimSlash(baseUrl)}/chat/completions');
       final request = http.Request('POST', uri);
       request.headers['Content-Type'] = 'application/json';
-      request.headers['Authorization'] = 'Bearer $apiKey';
-      request.body = jsonEncode(buildSummaryRequestBody(
-        model: model,
-        system: system,
-        user: user,
-        temperature: temperature,
-        topP: topP,
-        maxTokens: maxTokens,
-        sampling: sampling,
-      ));
-      final response =
-          await client.send(request).timeout(const Duration(seconds: 15));
+      request.headers.addAll(authHeaders(apiKey));
+      request.body = jsonEncode(
+        buildSummaryRequestBody(
+          model: model,
+          system: system,
+          user: user,
+          temperature: temperature,
+          topP: topP,
+          maxTokens: maxTokens,
+          sampling: sampling,
+        ),
+      );
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 15));
       if (_cancelled) return '';
 
       if (response.statusCode != 200) {
@@ -376,14 +385,11 @@ class ApiClient {
     final response = await http
         .post(
           uri,
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $apiKey',
-          },
+          headers: {'Content-Type': 'application/json', ...authHeaders(apiKey)},
           body: jsonEncode({
             'model': model,
             'messages': [
-              {'role': 'user', 'content': 'hi'}
+              {'role': 'user', 'content': 'hi'},
             ],
             'stream': false,
             'max_tokens': 1,
@@ -423,13 +429,12 @@ class ApiClient {
     final uri = Uri.parse('${_trimSlash(baseUrl)}/models');
     final http.Response response;
     try {
-      response = await http.get(
-        uri,
-        headers: {
-          if (apiKey.trim().isNotEmpty) 'Authorization': 'Bearer ${apiKey.trim()}',
-          'Accept': 'application/json',
-        },
-      ).timeout(const Duration(seconds: 20));
+      response = await http
+          .get(
+            uri,
+            headers: {...authHeaders(apiKey), 'Accept': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 20));
     } on TimeoutException {
       throw const ApiException('获取模型列表超时，检查网络或 Base URL 是否正确');
     } catch (e) {
@@ -493,8 +498,12 @@ class ApiClient {
           final id = rawId.trim();
           final ctx = contextOf(item);
           final existing = result[id];
-          if (existing == null || (existing.contextWindow == null && ctx != null)) {
-            result[id] = RemoteModel(id, contextWindow: ctx ?? existing?.contextWindow);
+          if (existing == null ||
+              (existing.contextWindow == null && ctx != null)) {
+            result[id] = RemoteModel(
+              id,
+              contextWindow: ctx ?? existing?.contextWindow,
+            );
           }
         }
       }
@@ -513,8 +522,7 @@ class ApiClient {
     } catch (_) {
       // 非 JSON：交给调用方按「拿不到列表」处理
     }
-    final list = result.values.toList()
-      ..sort((a, b) => a.id.compareTo(b.id));
+    final list = result.values.toList()..sort((a, b) => a.id.compareTo(b.id));
     return list;
   }
 

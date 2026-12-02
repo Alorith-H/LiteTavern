@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>隐私说明 — LiteTavern 轻酒馆</title>
+<meta name="description" content="轻酒馆把角色卡、对话和设置保存在本机。只有你触发的请求才会发到你配置的服务。应用本身不做统计上报。">
+<link rel="icon" href="assets/logo.png" type="image/png">
+<link rel="icon" href="assets/logo-dark.png" type="image/png" media="(prefers-color-scheme: dark)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700;900&display=swap" media="print" onload="this.media='all'">
+<style>
+:root{--bg:#f7f7f4;--surface:#fff;--ink:#171916;--muted:#72766e;--line:#dfe1da;--accent:#5b6e55}
+[data-theme=dark]{--bg:#171a17;--surface:#202520;--ink:#f0f1eb;--muted:#a3aa9e;--line:#3a4339;--accent:#a9bb9d;color-scheme:dark}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"DM Sans","Noto Sans SC",-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:16px}
+a{color:var(--accent)}header,main,footer{width:min(720px,calc(100% - 40px));margin:auto}
+header{padding:36px 0 12px}header a{color:inherit;text-decoration:none;font-weight:700;letter-spacing:-.04em}
+header small{display:block;font:11px "DM Mono",ui-monospace,monospace;letter-spacing:.12em;color:var(--muted);margin-top:4px}
+h1{font-size:32px;letter-spacing:-.04em;margin:8px 0 24px}h2{font-size:18px;margin:28px 0 8px}
+p,li{color:var(--ink)}li{margin:6px 0}ul{padding-left:1.2em}
+.muted{color:var(--muted);font-size:14px}footer{padding:36px 0 48px;color:var(--muted);font-size:13px;border-top:1px solid var(--line);margin-top:36px}
+</style>
+</head>
+<body>
+<header>
+  <a href="./">LiteTavern<small>轻酒馆 / 隐私说明</small></a>
+  <h1>隐私说明</h1>
+</header>
+<main>
+<p>轻酒馆（LiteTavern）由 Alorith 开发，源代码以 MIT 协议在 GitHub 发布。应用本身不注册账号，也没有我们运营的用户服务器，因此不会把你的数据发到「轻酒馆官方后台」——我们没有这样的后台。</p>
+<p>下面把「哪些数据只留在这台手机上」和「什么情况下会离开本机」写清楚。这不是律师函，而是和当前软件行为一致的说明。</p>
+
+<h2>保存在本机的内容</h2>
+<p>角色卡、聊天记录、世界书、群聊、设置（包括你填写的 API Key、翻译 Key、搜索 Key）、自定义壁纸、诊断日志，以及恢复前快照，都写在应用的本机目录里。卸载应用会一并删除。</p>
+<p>系统自带的云备份（Google 备份，以及部分手机厂商的备份）默认不会带走这些数据，以免 API Key 和对话被同步到云端。换手机请使用应用内的「备份与恢复」。备份文件里包含 API Key 和聊天记录，建议加密；密码只由你掌握，忘记了无法找回。本机快照不加密，也不会被分享出去。</p>
+
+<h2>会离开本机的情况</h2>
+<p>这些请求都由你触发，或来自你事先填写的配置。应用不会在后台把对话发到别处做分析。</p>
+<ul>
+  <li><strong>聊天、摘要、长期记忆、建议回复、用 AI 建卡或翻译：</strong>发给你配置的模型服务商。内容如何保存，以那家的隐私政策为准。</li>
+  <li><strong>角色卡市场：</strong>浏览和下载时访问 Chub.ai。</li>
+  <li><strong>翻译：</strong>按你的设置，可能访问必应（Azure）、LibreTranslate、MyMemory、Google，或走你配置的模型。</li>
+  <li><strong>联网搜索：</strong>访问你填写的博查、Tavily 或自定义搜索接口。</li>
+  <li><strong>检查更新、下载安装包：</strong>访问 GitHub 以及你选择的加速镜像。测速时只会请求这些下载地址。</li>
+  <li><strong>你点开的链接：</strong>官网、源码或服务商页面会用系统浏览器打开。</li>
+</ul>
+
+<h2>权限</h2>
+<p>联网用于上述请求。麦克风只在你使用语音输入时申请。相册只在你发图或自选壁纸时使用。安装新版本需要系统允许「安装未知应用」，可以只对轻酒馆打开。</p>
+
+<h2>我们不会做的事</h2>
+<p>不做应用内统计分析，也不把崩溃日志自动发到网上。设置里的诊断日志只存在本机，要不要复制发出由你决定。</p>
+
+<h2>变更</h2>
+<p>如果上述行为有实质变化，会更新本页，并在应用的更新说明里提及。本页对应正式版 v0.51.0 及之后的开发版。</p>
+<p class="muted">最后更新：2026-12-02（中国标准时间，UTC+8）</p>
+</main>
+<footer>
+  <a href="./">返回官网</a> · <a href="https://github.com/Alorith-H/LiteTavern">源代码</a> · MIT License
+</footer>
+<script>
+(function(){
+  const stored=localStorage.getItem('lt-theme');
+  const dark=stored?stored==='dark':window.matchMedia('(prefers-color-scheme: dark)').matches;
+  document.documentElement.setAttribute('data-theme', dark?'dark':'light');
+})();
+</script>
+</body>
+</html>
