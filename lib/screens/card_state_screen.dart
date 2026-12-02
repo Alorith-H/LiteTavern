@@ -8,7 +8,7 @@ import '../widgets/common.dart';
 
 /// 变量与状态（只读）：卡内初始变量 + 对话里读到的状态更新。
 ///
-/// 轻酒馆不执行 MVU / 卡内脚本：这里只「读给你看」，不参与生成、不写回对话。
+/// LiteTavern 不执行 MVU / 卡内脚本：这里只「读给你看」，不参与生成、不写回对话。
 class CardStateScreen extends StatelessWidget {
   final List<CharacterCard> cards;
   final List<ChatMessage> messages;
@@ -36,11 +36,7 @@ class CardStateScreen extends StatelessWidget {
           _NoticeCard(scheme: scheme),
           const SectionHeader('卡内初始变量'),
           if (initial.isEmpty)
-            _EmptyHint(
-              text: cards.isEmpty
-                  ? '没有角色卡可以读取。'
-                  : '这张卡没有在扩展里写初始变量。',
-            )
+            _EmptyHint(text: cards.isEmpty ? '没有角色卡可以读取。' : '这张卡没有在扩展里写初始变量。')
           else
             _ValueTable(values: initial.entries, scheme: scheme),
           const SectionHeader('对话里读到的状态'),
@@ -87,7 +83,11 @@ class CardStateScreen extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.shield_outlined, size: 18, color: scheme.tertiary),
+                    Icon(
+                      Icons.shield_outlined,
+                      size: 18,
+                      color: scheme.tertiary,
+                    ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
@@ -173,7 +173,11 @@ class _ValueTable extends StatelessWidget {
       child: Column(
         children: [
           for (var i = 0; i < values.length; i++) ...[
-            if (i > 0) Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.4)),
+            if (i > 0)
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.4),
+              ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               child: Row(

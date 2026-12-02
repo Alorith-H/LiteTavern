@@ -30,25 +30,31 @@ class CardScriptScan {
     if (!hasScript) return '没有发现卡内脚本或动态内容';
     final parts = <String>[];
     if (extensionKeys.isNotEmpty) parts.add('扩展 ${extensionKeys.join('、')}');
-    if (htmlWarnings.isNotEmpty) parts.add('正文里有 ${htmlWarnings.length} 处疑似脚本/iframe');
+    if (htmlWarnings.isNotEmpty) {
+      parts.add('正文里有 ${htmlWarnings.length} 处疑似脚本/iframe');
+    }
     return '${parts.join('；')}（不会执行）';
   }
 
   List<ScriptFinding> get findings {
     final out = <ScriptFinding>[];
     if (extensionKeys.isNotEmpty) {
-      out.add(ScriptFinding(
-        '卡内脚本扩展：${extensionKeys.join('、')}',
-        '这些扩展在 SillyTavern 里可能由脚本驱动（自动更新变量、改界面等）。'
-        '轻酒馆只读取、不运行它们，所以卡里的动态效果不会出现，也不会有安全风险。',
-      ));
+      out.add(
+        ScriptFinding(
+          '卡内脚本扩展：${extensionKeys.join('、')}',
+          '这些扩展在 SillyTavern 里可能由脚本驱动（自动更新变量、改界面等）。'
+              'LiteTavern 只读取、不运行它们，所以卡里的动态效果不会出现，也不会有安全风险。',
+        ),
+      );
     }
     for (final w in htmlWarnings) {
-      out.add(ScriptFinding(
-        '正文里发现疑似 HTML / 脚本',
-        '「$w」——这里只做提示，不执行卡内脚本。'
-        '聊天正文里的 HTML 是否显示由「高级前端渲染」开关单独控制。',
-      ));
+      out.add(
+        ScriptFinding(
+          '正文里发现疑似 HTML / 脚本',
+          '「$w」——这里只做提示，不执行卡内脚本。'
+              '聊天正文里的 HTML 是否显示由「高级前端渲染」开关单独控制。',
+        ),
+      );
     }
     return out;
   }

@@ -36,12 +36,15 @@ class ChatEpubExport {
     // 没有直接暴露 store 标志，这里仍放在第一位，主流阅读器都能接受。
     add('mimetype', 'application/epub+zip');
     add('META-INF/container.xml', _container);
-    add('OEBPS/content.opf', _opf(
-      uuid: uuid,
-      title: '和 $safeTitle 的对话',
-      language: 'zh-CN',
-      modified: _isoTime(at),
-    ));
+    add(
+      'OEBPS/content.opf',
+      _opf(
+        uuid: uuid,
+        title: '和 $safeTitle 的对话',
+        language: 'zh-CN',
+        modified: _isoTime(at),
+      ),
+    );
     add('OEBPS/nav.xhtml', _nav(title: '和 $safeTitle 的对话'));
     add('OEBPS/style.css', _css);
     add(
@@ -69,10 +72,10 @@ class ChatEpubExport {
     final b = StringBuffer()
       ..writeln('<?xml version="1.0" encoding="utf-8"?>')
       ..writeln(
-          '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
-          '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">')
-      ..writeln(
-          '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN">')
+        '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.1//EN" '
+        '"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">',
+      )
+      ..writeln('<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="zh-CN">')
       ..writeln('<head>')
       ..writeln('<meta charset="utf-8"/>')
       ..writeln('<title>${_esc(title)}</title>')
@@ -80,8 +83,10 @@ class ChatEpubExport {
       ..writeln('</head>')
       ..writeln('<body>')
       ..writeln('<h1>${_esc(title)}</h1>')
-      ..writeln('<p class="meta">导出于 ${_esc(_isoDate(exportedAt))}'
-          ' · 共 ${messages.length} 条</p>');
+      ..writeln(
+        '<p class="meta">导出于 ${_esc(_isoDate(exportedAt))}'
+        ' · 共 ${messages.length} 条</p>',
+      );
 
     for (final m in messages) {
       final fromUser = m.role == 'user';
@@ -89,7 +94,9 @@ class ChatEpubExport {
       b
         ..writeln('<div class="msg ${fromUser ? 'user' : 'char'}">')
         ..writeln('<p class="who">${_esc(who)}</p>')
-        ..writeln('<p class="text">${_esc(m.content).replaceAll('\n', '<br/>')}</p>')
+        ..writeln(
+          '<p class="text">${_esc(m.content).replaceAll('\n', '<br/>')}</p>',
+        )
         ..writeln('</div>');
     }
 
@@ -119,7 +126,7 @@ class ChatEpubExport {
     <dc:identifier id="bookid">$uuid</dc:identifier>
     <dc:title>${_esc(title)}</dc:title>
     <dc:language>$language</dc:language>
-    <dc:creator>轻酒馆 LiteTavern</dc:creator>
+    <dc:creator>LiteTavern</dc:creator>
     <meta property="dcterms:modified">$modified</meta>
   </metadata>
   <manifest>

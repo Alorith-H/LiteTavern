@@ -107,7 +107,7 @@ class LiteTavernApp extends StatelessWidget {
           valueListenable: themeSeedNotifier,
           builder: (context, seed, _) {
             return MaterialApp(
-              title: '轻酒馆',
+              title: 'LiteTavern',
               debugShowCheckedModeBanner: false,
               theme: buildTheme(Brightness.light, seed),
               darkTheme: buildTheme(Brightness.dark, seed),

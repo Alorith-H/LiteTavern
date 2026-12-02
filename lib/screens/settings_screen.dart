@@ -2089,7 +2089,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               const SizedBox(height: 8),
               Text(
-                '轻酒馆是一个装在自己手机里的角色扮演聊天应用。角色卡、对话和设置都保存在本机；发送消息时，内容才会交给你自己配置的模型服务商。应用不会把数据发到我们的服务器，也没有统计分析。',
+                'LiteTavern 是一个装在自己手机里的角色扮演聊天应用。角色卡、对话和设置都保存在本机；发送消息时，内容才会交给你自己配置的模型服务商。应用不会把数据发到我们的服务器，也没有统计分析。',
                 style: const TextStyle(fontSize: AppType.body, height: 1.5),
               ),
               const SizedBox(height: 12),

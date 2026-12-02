@@ -32,10 +32,10 @@ void main() {
       );
     });
 
-    test('中文应用名与备份规则文件存在', () {
+    test('应用名与备份规则文件存在', () {
       expect(
         read('android/app/src/main/res/values/strings.xml'),
-        contains('轻酒馆'),
+        contains('LiteTavern'),
       );
       expect(
         repoFile('android/app/src/main/res/xml/backup_rules.xml').existsSync(),

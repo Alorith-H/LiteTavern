@@ -42,9 +42,7 @@ class ChatImageExport {
     for (final m in messages) {
       if (m.content.trim().isEmpty) continue;
       final fromUser = m.role == 'user';
-      final who = fromUser
-          ? userName
-          : (m.senderName ?? charName);
+      final who = fromUser ? userName : (m.senderName ?? charName);
       final inner = width - _margin * 2 - _bubblePadX * 2;
       final body = _paint(
         m.content,
@@ -64,32 +62,37 @@ class ChatImageExport {
               inner,
             );
       final hiddenTag = m.hidden;
-      final height = _bubblePadY * 2 +
+      final height =
+          _bubblePadY * 2 +
           (label == null ? 0 : label.height + 6) +
           body.height +
           (hiddenTag ? 26 : 0);
       if (used + height + _gap > maxHeight - 40) {
-        blocks.add(_Block(
-          painter: _paint(
-            '（后面还有 ${messages.length - blocks.length} 条未显示，可导出 .txt / .json 查看全部）',
-            const TextStyle(fontSize: 22, color: Color(0xFF8B7F78)),
-            inner,
+        blocks.add(
+          _Block(
+            painter: _paint(
+              '（后面还有 ${messages.length - blocks.length} 条未显示，可导出 .txt / .json 查看全部）',
+              const TextStyle(fontSize: 22, color: Color(0xFF8B7F78)),
+              inner,
+            ),
+            fromUser: false,
+            plain: true,
+            label: null,
+            heightPadding: 30,
+            hidden: false,
           ),
-          fromUser: false,
-          plain: true,
-          label: null,
-          heightPadding: 30,
-          hidden: false,
-        ));
+        );
         break;
       }
-      blocks.add(_Block(
-        painter: body,
-        fromUser: fromUser,
-        label: label,
-        heightPadding: height - body.height,
-        hidden: hiddenTag,
-      ));
+      blocks.add(
+        _Block(
+          painter: body,
+          fromUser: fromUser,
+          label: label,
+          heightPadding: height - body.height,
+          hidden: hiddenTag,
+        ),
+      );
       used += height + _gap;
       seen++;
       // 每 30 条报一次进度并让出事件循环，避免几百条消息把 UI 卡住。
@@ -100,7 +103,10 @@ class ChatImageExport {
     }
     onProgress?.call(0.55);
 
-    final height = (used + _gap).clamp(_headerHeight + _footerHeight + 120, maxHeight);
+    final height = (used + _gap).clamp(
+      _headerHeight + _footerHeight + 120,
+      maxHeight,
+    );
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(
       recorder,
@@ -123,7 +129,8 @@ class ChatImageExport {
       40,
       width - _margin * 2,
     );
-    final stamp = '${at.year}-${_p2(at.month)}-${_p2(at.day)} ${_p2(at.hour)}:${_p2(at.minute)}';
+    final stamp =
+        '${at.year}-${_p2(at.month)}-${_p2(at.day)} ${_p2(at.hour)}:${_p2(at.minute)}';
     _drawText(
       canvas,
       '和 $charName 的对话 · ${messages.where((m) => m.content.trim().isNotEmpty).length} 条 · $stamp',
@@ -186,12 +193,14 @@ class ChatImageExport {
       y += bubbleH + _gap;
       drawn++;
       if (drawn % 40 == 0 && blocks.isNotEmpty) {
-        onProgress?.call((0.55 + drawn / blocks.length * 0.4).clamp(0.55, 0.95));
+        onProgress?.call(
+          (0.55 + drawn / blocks.length * 0.4).clamp(0.55, 0.95),
+        );
         await Future<void>.delayed(Duration.zero);
       }
     }
 
-    final footer = '由 轻酒馆 LiteTavern 导出';
+    final footer = '由 LiteTavern 导出';
     _drawText(
       canvas,
       footer,
