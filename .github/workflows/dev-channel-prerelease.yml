@@ -186,7 +186,11 @@ jobs:
             "不同架构的 versionCode 由 Flutter 自动错开，互不影响升级。本页不再提供包含全部架构的合并包；旧版发布里如果只有合并包，应用和官网仍会回退下载那个。")
           # --prerelease and --latest=false: never mark this as Latest, never
           # touch a published stable release such as v0.50.0.
+          # --target must be this workflow's commit. gh defaults to the
+          # repository default branch (main), which would tag the wrong SHA
+          # whenever dev and main have diverged. Never move an existing tag.
           gh release create "$tag" \
+            --target "${GITHUB_SHA}" \
             --prerelease \
             --latest=false \
             --title "v${version} (dev 渠道)" \

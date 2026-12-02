@@ -203,7 +203,9 @@ jobs:
           # GitHub will move the Latest pointer from the previous formal
           # release (currently v0.47.0). That is intended. Existing assets
           # on older releases are left untouched.
+          # --target pins the tag to this build's commit, not just "main".
           gh release create "$tag" \
+            --target "${GITHUB_SHA}" \
             --latest=true \
             --title "LiteTavern v${version}" \
             --notes "$notes" \
